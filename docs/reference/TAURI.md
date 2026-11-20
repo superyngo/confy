@@ -221,7 +221,7 @@ every fresh CI clone). No Play Console account exists yet (needs the human: $25 
 plus Google's ≥12-tester/14-consecutive-day closed-testing gate for personal accounts created
 after 2023-11-13 before production access), so there's no `publish-play.yml` CI. Status tracked
 in `RELEASES.md`'s "Android Google Play" row. See also `crates/confy-tauri/play/` (draft Play
-Store feature graphic) and `PRIVACY.md` / `web/privacy.html` (the privacy-policy URL every store
+Store feature graphic) and [`PRIVACY.md`](PRIVACY.md) / `web/privacy.html` (the privacy-policy URL every store
 listing points to).
 
 **Build/sign/install verified end-to-end (2026-08-06).** The M1 toolchain setup

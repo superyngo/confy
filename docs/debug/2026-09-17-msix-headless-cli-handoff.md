@@ -10,7 +10,7 @@ that position (the open question of the addendum's last line), verified on Windo
 together with `%LOCALAPPDATA%\Microsoft\WindowsApps\confy.exe --help` printing the TUI usage.
 Of the competing hypotheses below, **none** was right: the alias did launch the GUI all along,
 and the owner's "it used to work" memory was H3 in a sharper form — a winget-installed
-`confy.exe` on PATH ahead of the `WindowsApps` stub. `crates/confy-tauri/msix/STORE.md`
+`confy.exe` on PATH ahead of the `WindowsApps` stub. `docs/reference/MSIX_STORE.md`
 §Known caveats carries the durable version. Everything from here down is the 2026-09-17
 diagnosis as written.
 
@@ -47,7 +47,7 @@ Run: <https://github.com/superyngo/confy/actions/runs/35043429642/job/1046291338
 So the validator is **per-Application-node**: a package with one visible GUI node and one
 hidden CLI node still trips the check. (`85dc72b`'s commit message did not cite this run,
 which is why the claim read as unverified; the run is the evidence.) The conclusion in
-`AppxManifest.xml:79-81`, `STORE.md:133-136` and `CHANGELOG.md:129-131` is correct as
+`AppxManifest.xml:79-81`, `MSIX_STORE.md:133-136` and `CHANGELOG.md:129-131` is correct as
 written — only their provenance was missing.
 
 ## Waiver request (P1) — what to do
@@ -81,12 +81,12 @@ do not rely on it.
   here — see the 2026-08-31 changelog entry) and the hyphen-free `Application/@Id`
   (`209fa3f`, `MakeAppx C00CE169`).
 - Verification needs a **Windows machine** (unavailable on this workstation): `pack-msix.ps1`,
-  self-signed sideload per `STORE.md:92-104`, then confirm (i) only one Start-menu entry,
+  self-signed sideload per `MSIX_STORE.md:92-104`, then confirm (i) only one Start-menu entry,
   (ii) `confy path.toml` in a fresh terminal launches the *TUI* (the `a7d81c6` bug class),
   (iii) "Open with confy" on a `.toml` still opens the GUI.
 - **P3** Merge with the next release commit; watch `publish-msstore.yml`'s validation; keep a
   revert commit ready.
-- **P4** Same commit as P3: manifest comment, `STORE.md` caveat (rewrite from "must stay
+- **P4** Same commit as P3: manifest comment, `MSIX_STORE.md` caveat (rewrite from "must stay
   visible" to "hidden, waiver granted <date>"), `CHANGELOG.md` `[Unreleased]`, and a row in
   `docs/plan/BACKLOG.md`. Cite the failed-run URL above so the next
   reader does not re-litigate the evidence.

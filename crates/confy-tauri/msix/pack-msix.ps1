@@ -3,10 +3,10 @@
 #   pack-msix.ps1 -Exe <path\to\confy-desktop.exe> -CliExe <path\to\confy.exe> -Version 0.12.2.0 -Out confy-desktop.msix
 #
 # Identity defaults are CI/sideload placeholders; for a Store submission pass
-# the Partner Center values (see STORE.md) or set the MSIX_IDENTITY_NAME /
+# the Partner Center values (see docs/reference/MSIX_STORE.md) or set the MSIX_IDENTITY_NAME /
 # MSIX_PUBLISHER / MSIX_PUBLISHER_DISPLAY environment variables.
 # The output is deliberately UNSIGNED: the Store signs submissions itself, and
-# sideload testing signs with a local self-signed cert (STORE.md).
+# sideload testing signs with a local self-signed cert (docs/reference/MSIX_STORE.md).
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$CliExe,

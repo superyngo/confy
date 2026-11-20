@@ -19,12 +19,12 @@ The release workflow tag glob `v[0-9]*.[0-9]*.[0-9]*` is digit-anchored delibera
 `v*.*.*` also matches `vscode-v*.*.*` and double-fired the workflow on VS Code extension tags.
 
 All store listings' privacy policy field points to <https://confy.turkeyang.net/privacy>
-(`web/privacy.html`, mirrors `PRIVACY.md`) — set manually per store dashboard, not
+(`web/privacy.html`, mirrors [`PRIVACY.md`](PRIVACY.md)) — set manually per store dashboard, not
 CI-automated.
 
 ## Details
 
-- TUI + desktop + MSIX: [`../../README.md`](../../README.md) § Desktop app, [TAURI.md](TAURI.md), [`../../crates/confy-tauri/msix/STORE.md`](../../crates/confy-tauri/msix/STORE.md)
+- TUI + desktop + MSIX: [`../../README.md`](../../README.md) § Desktop app, [TAURI.md](TAURI.md), [MSIX_STORE.md](MSIX_STORE.md)
 - Android: [TAURI.md](TAURI.md) § Mobile (Tauri Android)
 - Web UI: [WEBUI.md](WEBUI.md) § Deployment
 - VS Code extension: [VSCODE.md](VSCODE.md) § Publishing, [`../../editors/vscode/README.md`](../../editors/vscode/README.md) § Publishing a new version

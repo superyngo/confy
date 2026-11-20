@@ -209,7 +209,7 @@ between them.
   Principle 7 allows only a `Status:` edit on a frozen record.
 - **`RELEASES.md` names `TAURI.md` as an MSIX authority** while `TAURI.md` has no MSIX section.
   Reported by the sweep as a missing section and **rejected**: `ARCHITECTURE.md` names `msix/` in
-  the module map and `RELEASES.md` routes the real detail to `crates/confy-tauri/msix/STORE.md`,
+  the module map and `RELEASES.md` routes the real detail to `docs/reference/MSIX_STORE.md`,
   which is accurate and current. `TAURI.md` owns the app shell; the cross-reference is loose, not
   wrong, and rewriting it would move packaging content into the wrong file.
 

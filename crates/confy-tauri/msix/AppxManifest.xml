@@ -9,7 +9,7 @@
     __PUBLISHER_DISPLAY__ Partner Center publisher display name
 
   Until the Store identity is reserved, the script defaults keep MakeAppx happy
-  for CI/sideload builds; see msix/STORE.md for the submission flow.
+  for CI/sideload builds; see docs/reference/MSIX_STORE.md for the submission flow.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -77,7 +77,7 @@
              submission, because hiding it (AppListEntry="none", the only way
              to keep it out of the Start menu) makes the package a headless app
              that submission rejects without Microsoft's "HeadlessAppBypass"
-             waiver - measured, see msix/STORE.md. A visible node is worse than
+             waiver - measured, see docs/reference/MSIX_STORE.md. A visible node is worse than
              useless: confy-tui requires a file argument, and Start-menu
              activation passes none, so the tile only ever printed a usage
              error. -->

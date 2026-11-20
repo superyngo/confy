@@ -1,7 +1,7 @@
 # CONTEXT
 
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
-`CLAUDE.md`, `LICENSE`, `PRIVACY.md`) stay here; every other document lives under `docs/`.
+`CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
 
 Profile: dev
 

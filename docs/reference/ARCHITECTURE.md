@@ -312,7 +312,7 @@ web/                       TypeScript integration + **web-native** UI (see WEBUI
   fab.ts         shared floating "actions / paste" button (FAB) behavior + markup
   action-menu-items.ts / add-picker-items.ts  shared item rendering for `Mode::ActionMenu` /
                  `Mode::AddPicker`, so the desktop popup and the touch sheet stay identical
-  privacy.html   the PWA/store privacy page (also root `PRIVACY.md`); manifest.webmanifest +
+  privacy.html   the PWA/store privacy page (also `docs/reference/PRIVACY.md`); manifest.webmanifest +
                  icons/ are the installable-app manifest and its icon set
   run-tests.mjs / *.spec.mjs  the plain-Node spec harness (`npm test`) and its 40 suites
   entry-desktop.js / entry-touch.js / register-sw.js / sw.js  the per-entry boot scripts

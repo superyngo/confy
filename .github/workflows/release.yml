@@ -193,7 +193,7 @@ jobs:
   # it needs the wasm/web frontend toolchain, and macOS additionally tauri-cli
   # for .dmg bundling. Windows ships a portable exe (the frontend is embedded
   # at compile time, so the bare binary is self-contained) plus an unsigned
-  # .msix for Microsoft Store submission (see crates/confy-tauri/msix/STORE.md).
+  # .msix for Microsoft Store submission (see docs/reference/MSIX_STORE.md).
   desktop:
     name: Desktop ${{ matrix.target }}
     needs: verify-versions

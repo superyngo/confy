@@ -44,6 +44,10 @@ investigation — lives in [`../spec/`](../spec/README.md), [`../plan/`](../plan
 - **[ROW_STATE_MODEL.md](ROW_STATE_MODEL.md)** — row cursor/selection/clipboard state model,
   unified across TUI/desktop/touch.
 - **[RELEASES.md](RELEASES.md)** — where each build ships, how it gets there, current status.
+- **[MSIX_STORE.md](MSIX_STORE.md)** — Microsoft Store (MSIX) packaging and Partner Center
+  submission procedure for `crates/confy-tauri/msix/`.
+- **[PRIVACY.md](PRIVACY.md)** — the privacy policy; mirrored verbatim by `web/privacy.html`
+  (<https://confy.turkeyang.net/privacy>, the URL every store listing uses).
 - **[changelog/](changelog/README.md)** — archived release notes. The root `CHANGELOG.md`
   carries `[Unreleased]` plus the current series only; completed series move here verbatim.
 

@@ -48,7 +48,7 @@ with a non-Store cert is rejected.
    independently in the same "Review pending deployments" screen — then
    dispatches the corresponding `publish-*.yml` workflow.
 6. In Partner Center's *Store listings* page, set **Privacy policy URL** to
-   <https://confy.turkeyang.net/privacy> (`web/privacy.html` / `PRIVACY.md`,
+   <https://confy.turkeyang.net/privacy> (`web/privacy.html` / [`PRIVACY.md`](PRIVACY.md),
    kept in sync manually). Not automatable via the Submission API used
    above — a one-time manual edit in the dashboard. If the listing already
    has a different URL from an earlier submission, update it there too.
