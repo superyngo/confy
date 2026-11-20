@@ -162,6 +162,7 @@ directly above the table's first member, never rejected, never bound. `dotted_me
 only **flat-ROOT** entries — an entry nested inside an inline-table/array *value* belongs to that
 value, not the table, so its interior is never pulled out as a stray top-level line. Dotted *headers*
 (`[x.a]` with no `[x]`) still project as a real nested `Scope` branch.
+_Avoid_: —
 
 **Mixed table**:
 A table defined by dotted members *and* header sub-sections (the TOML-spec `fruit.apple`

@@ -3,6 +3,8 @@
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
 `CLAUDE.md`, `LICENSE`, `PRIVACY.md`) stay here; every other document lives under `docs/`.
 
+Profile: dev
+
 | Folder | Holds | Canonical? | Lifecycle |
 |---|---|---|---|
 | [`docs/reference/`](docs/reference/README.md) | Current behavior: glossary, per-subsystem contracts, per-host contracts | Yes — the only source of truth | Kept in sync with the code |

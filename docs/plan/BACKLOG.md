@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-One row open. Re-verified against the code on 2026-09-18: of the three rows the 2026-09-17
+Two rows open (the second, the PRIVACY/STORE move, was added 2026-11-19). Re-verified against the code on 2026-09-18: of the three rows the 2026-09-17
 refile sweep opened, the VS Code one was already four-fifths shipped when it was written
 (`3573085`, v1.3.1, the day *before*) and the MSIX one closed the same week — the sweep filed
 the debug docs' fix plans verbatim without checking them against `git log`. Only the residue
@@ -51,6 +51,7 @@ below is real.
 | Opened | Verified | Pri | Item | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|
 | 2026-09-17 | 2026-09-18 | P3 | **VS Code's "…" More Actions menu is hardcoded English** — `editors/vscode/package.json` carries the titles inline and there is no `package.nls.json` / `package.nls.zh-tw.json`, so `confy: Save As / Convert…`, `Help`, `About`, `Theme` and `Language` ignore the shared catalog that web and the Tauri menu both read. P5 of the fix plan, and the last of its five (narrowed 2026-09-18: **P1-P4 shipped in `3573085`**, and the buffer undo/redo gap found later shipped in `41eb0fb`) | [`docs/debug/2026-09-16-vscode-pane-edit-parity.md`](../debug/2026-09-16-vscode-pane-edit-parity.md) §2 (the divergence) and §7 P5 | S | `package.nls*.json` per VS Code's own localization mechanism, wording taken from the catalog keys §2 tabulates; `editors/vscode` `check`/`build` pass. **Scope is the five host-owned titles only** — settled 2026-09-18: whole-file editing is reached through the Action menu (`core.action.edit-document`) and Apply/Cancel through the crumbs band, neither has ever been a "…"-menu entry on any host, so §2's last table row is not a gap |
+| 2026-11-19 | 2026-11-19 | P3 | **Move root `PRIVACY.md` and `crates/confy-tauri/msix/STORE.md` into `docs/`** (user decision 2026-11-19: neither is a root-allowlist or co-location-mandated file). Do the move at the next confy release, together with the Microsoft Store listing update — the listing's privacy-policy URL currently points at <https://confy.turkeyang.net/privacy> (`web/privacy.html`, which mirrors `PRIVACY.md`) | Citing files today (grep `PRIVACY.md`, `STORE.md`): live — `README.md`, `CONTEXT.md` (root-file list), `docs/reference/RELEASES.md`, `docs/reference/ARCHITECTURE.md` (web module map), `docs/reference/TAURI.md`, `crates/confy-tauri/msix/STORE.md` (cites `PRIVACY.md`), `crates/confy-tauri/msix/AppxManifest.xml` (2 comments), `crates/confy-tauri/msix/pack-msix.ps1` (2 comments), `.github/workflows/release.yml` (1 comment); frozen, path repair only — `docs/debug/2026-09-17-msix-headless-cli-handoff.md`, `docs/audit/2026-09-18-documentation-audit.md`; never edited (released history) — `CHANGELOG.md` v1.x sections, `docs/reference/changelog/v0.x.md` | S | At the next confy release: both files live under `docs/`; the Microsoft Store listing's privacy-policy URL is updated to the new location; every confy README/docs link (and the live code comments above) that pointed at the old paths resolves to the new ones — `rg 'msix/STORE\.md|[^/]PRIVACY\.md' -g '!CHANGELOG.md' -g '!docs/reference/changelog/**' -g '!docs/tmp/**'` returns only frozen-record history |
 
 ---
 

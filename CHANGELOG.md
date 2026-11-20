@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-11-20
+
+- docs: align with repo-docs rules — `Profile: dev` in CONTEXT.md, exact ADR index status values plus a partial-supersessions line, missing glossary `_Avoid_:`, and a BACKLOG Open row for moving `PRIVACY.md` and `msix/STORE.md` into `docs/`.
+
 ## [v1.3.4] - 2026-10-22
 
 ### 2026-10-22
