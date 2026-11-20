@@ -31,6 +31,7 @@ _(none)_
 | 2026-09-11 | [Raw write mode — whole-document editing on the web hosts](2026-09-11-raw-write-mode-design.md) | Shipped (2026-09-14) |
 | 2026-09-11 | [Root-hidden alignment — the Root stops being a row on every host](2026-09-11-root-hidden-alignment-design.md) | Shipped (2026-09-14) |
 | 2026-09-15 | [Block edit via whole-file reparse](2026-09-15-block-edit-whole-file-reparse-design.md) | Shipped (2026-09-15) |
+| 2026-10-22 | [Match mode — an exact-match toggle for the text filter](2026-10-22-filter-exact-match.md) | Shipped (2026-10-22) |
 
 ## Prototype assets
 

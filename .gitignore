@@ -2,9 +2,8 @@
 /target
 **/*.rs.bk
 
-# Planning scratch (agd dispatch output) + its archived snapshots
-/docs/tmp/
-/docs/tmp-archive-*.tar.gz
+# Agent scratch (docs/tmp/<agent>-scratch/); docs/tmp/archive/*.tar.gz is tracked
+docs/tmp/*-scratch/
 
 # OS / editor
 .DS_Store

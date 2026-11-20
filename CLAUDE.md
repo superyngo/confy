@@ -84,54 +84,22 @@ says so. The expected hits are the five `root-row-alignment` commits cited on pu
 `docs/debug/2026-09-11-root-row-alignment-retrospective.md` — keep that branch alive. Any
 other hit is a dangling citation.
 
-## Architecture — where each contract is documented
+## Architecture and review gates
 
-This file is the **conduct** file: commands, release mechanics, and repo rules. It deliberately
-does **not** restate reference content (`wens-dev-principles docs 3`). Start at
-[`CONTEXT.md`](CONTEXT.md), the documentation index, and read
-[`docs/reference/glossary.md`](docs/reference/glossary.md) before touching model code — the terms
-are not interchangeable with their synonyms (use **Node**, never "Entry").
+This file is the **conduct** file: commands, release mechanics, and repo rules. It does not
+restate reference content (repo-docs principle 3). Start at [`CONTEXT.md`](CONTEXT.md), the
+documentation index; the workspace shape, module map, and per-topic contracts are in
+[`docs/reference/ARCHITECTURE.md`](docs/reference/ARCHITECTURE.md) and indexed by
+[`docs/reference/README.md`](docs/reference/README.md).
 
-The shape in one paragraph: a **headless, filesystem-free core** (`confy-core`) owns the
-document model and all editor state; every host — TUI, web, Tauri desktop/Android, VS Code —
-drives it through one command channel (`Session::dispatch(Intent) -> SessionSnapshot`) and owns
-only its own I/O and presentation. Three concrete backends (TOML via `taplo`, JSON/JSONC and a
-YAML subset via hand-rolled lossless parsers) sit behind one `ConfigDocument` trait, all on
-`rowan` green trees, all atomic-commit, so an untouched file round-trips byte-identically.
-
-| Topic | Where it is specified |
-|---|---|
-| **Which file holds what** — workspace shape, the full module map, the host file-I/O boundary, per-host build/packaging, and the `taplo` dependency surface | [`docs/reference/ARCHITECTURE.md`](docs/reference/ARCHITECTURE.md) |
-| Vocabulary: Node/Root/Branch/Leaf/Scalar/Comment, key literal vs decoded key, read-only & opaque nodes, `DocFormat`, the `Value` tree, schema terms, KIND tags | [`docs/reference/glossary.md`](docs/reference/glossary.md) |
-| Every `Mutation` variant's mechanics, insert/move legality, `e` block-edit scope, multiline-array layout, kind switch (`K`) rules | [`docs/reference/MUTATIONS.md`](docs/reference/MUTATIONS.md) |
-| How nesting **scope** governs each editing behavior across the three backends; the inline-vs-`$EDITOR` boundary; the `ConfigDocument` facet layer | [`docs/reference/BEHAVIOR_MATRIX.md`](docs/reference/BEHAVIOR_MATRIX.md) |
-| TUI rendering, editing, comments, navigation, filters, multi-select, clipboard, overlays | [`docs/reference/TUI.md`](docs/reference/TUI.md) |
-| WASM FFI wire contract (`Intent`/`SessionSnapshot`/`ViewRow`), web-native architecture, touch UI, deployment | [`docs/reference/WEBUI.md`](docs/reference/WEBUI.md) |
-| Header/toolbar button inventory, fold order, per-host trimming | [`docs/reference/CHROME.md`](docs/reference/CHROME.md) |
-| Keyboard bindings and the deliberate TUI↔Web divergences | [`docs/reference/KEYMAP.md`](docs/reference/KEYMAP.md) |
-| Every **other** deliberate host divergence (rendering, row state, editing, chrome, capabilities), one row each | [`docs/reference/HOST_PARITY.md`](docs/reference/HOST_PARITY.md) |
-| Notice/prompt/diagnostics message system, severity table, per-host channels | [`docs/reference/MESSAGES.md`](docs/reference/MESSAGES.md) |
-| Row cursor/selection/clipboard state model and its modal lock | [`docs/reference/ROW_STATE_MODEL.md`](docs/reference/ROW_STATE_MODEL.md) |
-| Desktop + Android shell: native menu, file I/O, recent files, the Android picker plugin | [`docs/reference/TAURI.md`](docs/reference/TAURI.md) |
-| VS Code extension host and its `TextDocument` protocol | [`docs/reference/VSCODE.md`](docs/reference/VSCODE.md) |
-| Distribution channels, triggers, current status per platform | [`docs/reference/RELEASES.md`](docs/reference/RELEASES.md) |
-| Why the shape is what it is | [`docs/adr/README.md`](docs/adr/README.md) |
-
-**Two invariants worth stating here, because breaking either is a review failure rather than a
-doc lookup.** (1) `confy-core` is **filesystem-free at runtime** — no `fs`/`process`/`env`/
-`tempfile`, no terminal deps; the sole constructor is `from_str`/`AnyDocument::from_str_as`, and
-`crates/confy-core/tests/no_fs_gate.rs` enforces it. The host owns all file I/O
-(`confy_tui::load_document` / `write_document`, which also handle the UTF-8 BOM and the atomic
-temp-file rename). (2) Every mutation is **atomic and semantically validated before commit** —
-edited on a `clone_for_update` copy, committed only on success, so a failure leaves the document
-untouched.
+**Review gate:** a change that breaks either invariant in
+[`ARCHITECTURE.md` §Invariants](docs/reference/ARCHITECTURE.md#invariants) (filesystem-free core;
+atomic, validated mutations) fails review — it is not a doc lookup.
 
 ## Known Risks
 
 **`taplo` is unmaintained upstream**, and `rowan =0.15.18` is exact-pinned to match taplo's
-internal version. The **decision and its trigger** (do not migrate; `.github/workflows/rust-ci.yml`'s
-`cargo audit` step flags a `rowan`/`taplo`/`ahash` advisory → vendor the used surface) is one
-entry in the *Watching* section of
+internal version. The **decision and its trigger** are one row (W2) in the *Watching* section of
 [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md), which is
 the single place every deliberately deferred dependency decision lives (so is `ureq`'s pin at
 2.x). The **measured surface** and the ~1,240-LOC vendoring estimate are in
@@ -141,7 +109,6 @@ decision here — three copies of it drifted once already.
 
 ## Terminology
 
-See [`docs/reference/glossary.md`](docs/reference/glossary.md) for the canonical vocabulary.
-Key rule: use **Node** (not "Entry"). Subtypes are **Root**, **Branch node**, **Leaf node**,
-**Scalar**, and **Comment**. The operation that toggles a live Node to/from a Comment is
-**Remark** (key `r`). Introducing a new term means adding its glossary entry in the same commit.
+Read [`docs/reference/glossary.md`](docs/reference/glossary.md) before touching model code and use
+its terms, not their synonyms. Introducing a new term means adding its glossary entry in the same
+commit.

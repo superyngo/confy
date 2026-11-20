@@ -4,8 +4,8 @@ Where the code lives: which crate owns what, which side of the core/host seam a 
 sits on, every module in the tree, and what the third-party surface is. Behavior contracts live
 in the sibling reference documents ([`README.md`](README.md) indexes them); this file answers
 *where does this code live* and *what does it depend on*. The conduct file
-[`../../CLAUDE.md`](../../CLAUDE.md) holds the commands, the release process, and the two
-review-gate invariants this layout exists to protect.
+[`../../CLAUDE.md`](../../CLAUDE.md) holds the commands, the release process, and the review gate that
+enforces the invariants in [§Invariants](#invariants).
 
 ## Workspace shape
 
@@ -25,6 +25,19 @@ is the Tauri v2 shell over that same web UI — desktop (macOS/Windows) and, sin
 Android — adding only native file I/O. `tauri-plugin-confy-picker` is a small first-party mobile
 plugin `confy-tauri` depends on for the one Android gap stock Tauri plugins don't cover (see
 below).
+
+## Invariants
+
+Two properties this layout exists to protect; breaking either fails review.
+
+1. **`confy-core` is filesystem-free at runtime** — no `fs`/`process`/`env`/`tempfile`, no
+   terminal deps; the sole constructor is `from_str`/`AnyDocument::from_str_as`, and
+   `crates/confy-core/tests/no_fs_gate.rs` enforces it. The host owns all file I/O
+   (`confy_tui::load_document` / `write_document`, which also handle the UTF-8 BOM and the atomic
+   temp-file rename — see [§Host file I/O](#host-file-io)).
+2. **Every mutation is atomic and semantically validated before commit** — edited on a
+   `clone_for_update` copy, committed only on success, so a failure leaves the document
+   untouched.
 
 ## Module map
 
@@ -484,7 +497,7 @@ M2; [`TAURI.md`](TAURI.md) §Save As records why M1 had it hardcoded `false`.
 `fileAssociations` + `opened_urls`/`"opened"` deliver a file picked from Android's "Open with"
 chooser through the same `openTauriPath`-style read path.
 
-`confy-core` is pure and **filesystem-free at runtime** (see [`../../CLAUDE.md`](../../CLAUDE.md) §Architecture — the review-gate invariants); the host owns
+`confy-core` is pure and **filesystem-free at runtime** (see [§Invariants](#invariants)); the host owns
 all file I/O. `confy_tui::load_document(path, format)` reads the bytes, strips a leading UTF-8
 BOM (remembered as `LoadedDocument::bom` — Windows tools write one routinely and no parser
 accepts it as content), parses via `from_str_as`, and sets the path-derived display label.

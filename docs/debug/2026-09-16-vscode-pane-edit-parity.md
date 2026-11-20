@@ -1,5 +1,5 @@
 # VS Code pane-edit (Raw write mode) parity — investigation findings
-Status: In progress
+Status: Resolved (2026-09-18)
 
 Date: 2026-09-16 (diagnosis done, no code changed yet).
 Trigger: user report — "vscode 支援 pane edit 實作不完整，請把行為對齊 web/app

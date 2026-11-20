@@ -13,7 +13,8 @@ Profile: dev
 | [`docs/plan/`](docs/plan/README.md) | Task-by-task implementation plans derived from a spec | No — historical | Frozen once shipped; only `Status:` changes |
 | [`docs/debug/`](docs/debug/README.md) | Handoff notes from investigations, with repro scripts | No — historical | Frozen once resolved; only `Status:` changes |
 | [`docs/audit/`](docs/audit/README.md) | Point-in-time sweeps for bugs, dead code, inconsistency | No — historical | Frozen once findings are addressed; only `Status:` changes |
-| `docs/tmp/` | Scratch, no naming or index rules | No | Archived to `docs/tmp/archive/YYYY-MM.tar.gz` when stale |
+| [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) | The one living record of open, pending-verification, awaiting-external, watched, and done work | Yes — for open work | Living; rows move to Done, never deleted |
+| `docs/tmp/` | Scratch, no naming or index rules; agent scratch in `docs/tmp/<agent>-scratch/` (gitignored), archives in `docs/tmp/archive/` (tracked) | No | Swept at each release: promoted, archived to `docs/tmp/archive/YYYY-MM.tar.gz`, or trashed |
 
 Every document in `spec/`, `plan/`, `debug/`, and `audit/` carries a greppable status line as its
 second line — `Status: Draft | Approved | In progress | Shipped (YYYY-MM-DD) | Resolved (YYYY-MM-DD) | Superseded by <path> | Abandoned`.
@@ -52,6 +53,8 @@ that would reopen them, and every **deliberately deferred dependency decision** 
 5. `CLAUDE.md` — build/test commands, release process, and repo conduct.
 6. `CHANGELOG.md` — what changed recently (`[Unreleased]` + the current series; earlier series
    are archived under [`docs/reference/changelog/`](docs/reference/changelog/README.md)).
+7. [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) — open work, pending verification, and
+   watched conditions.
 
 ## Conventions
 

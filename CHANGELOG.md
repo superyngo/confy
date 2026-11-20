@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 2026-11-20
 
 - docs: align with repo-docs rules — `Profile: dev` in CONTEXT.md, exact ADR index status values plus a partial-supersessions line, missing glossary `_Avoid_:`, and a BACKLOG Open row for moving `PRIVACY.md` and `msix/STORE.md` into `docs/`.
+- docs: repo-docs wave B — BACKLOG reshaped to the living-record template (IDs, Watching table, Pending verification columns, Done hashes looked up); CLAUDE.md trimmed to conduct, with the core invariants moved to `ARCHITECTURE.md` §Invariants; Match mode design/plan promoted from scratch to `docs/spec/2026-10-22-filter-exact-match.md`; pane-edit debug record resolved; `.gitignore` ignores only `docs/tmp/*-scratch/`; CONTEXT gains a BACKLOG row, reading-order step, and a release-time tmp sweep.
 
 ## [v1.3.4] - 2026-10-22
 
