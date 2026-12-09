@@ -14,7 +14,7 @@ web UI + wasm Session in a custom editor. Design:
 ## Build
 
 1. Build the web bundle first (repo root; esbuild must run from a scratchpad
-   copy on this machine — see the plan/CLAUDE.md):
+   copy on this machine — see the plan/AGENTS.md):
    `crates/confy-ffi: wasm-pack build --target web`, then `web: node build.mjs`
    (this now also assembles fresh `web/dist`, including `dist/pkg/*`).
 2. `cd editors/vscode && npm install && npm run build` (same scratchpad rule).

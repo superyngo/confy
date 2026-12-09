@@ -4,7 +4,7 @@ Where the code lives: which crate owns what, which side of the core/host seam a 
 sits on, every module in the tree, and what the third-party surface is. Behavior contracts live
 in the sibling reference documents ([`README.md`](README.md) indexes them); this file answers
 *where does this code live* and *what does it depend on*. The conduct file
-[`../../CLAUDE.md`](../../CLAUDE.md) holds the commands, the release process, and the review gate that
+[`../../AGENTS.md`](../../AGENTS.md) holds the commands, the release process, and the review gate that
 enforces the invariants in [§Invariants](#invariants).
 
 ## Workspace shape

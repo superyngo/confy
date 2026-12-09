@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-09
+
+- docs: agent instruction file is `AGENTS.md`; `CLAUDE.md` is the single line `@AGENTS.md` (repo-guides `docs.instruction-file`, wensdev T11); CONTEXT, ARCHITECTURE, the VS Code README and one test comment point at `AGENTS.md`
+
 ### 2026-11-20
 
 - docs: align with repo-docs rules — `Profile: dev` in CONTEXT.md, exact ADR index status values plus a partial-supersessions line, missing glossary `_Avoid_:`, and a BACKLOG Open row for moving `PRIVACY.md` and `msix/STORE.md` into `docs/`.

@@ -1,7 +1,7 @@
 # CONTEXT
 
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
-`CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
+`AGENTS.md`, `CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
 
 Profile: dev
 
@@ -39,7 +39,7 @@ recorded in a frozen audit or a reference footnote **also** gets a row; otherwis
 only where nobody looks. The same file holds four more classes that would otherwise have no
 home: work that landed but whose **proof needs a platform or CI job this workstation lacks**,
 items **blocked on a person or third party**, **watched** conditions each with the trigger
-that would reopen them, and every **deliberately deferred dependency decision** (`CLAUDE.md`
+that would reopen them, and every **deliberately deferred dependency decision** (`AGENTS.md`
 §Known Risks and `ARCHITECTURE.md` §Dependency surface link there rather than restate it).
 
 ## Reading order
@@ -50,7 +50,7 @@ that would reopen them, and every **deliberately deferred dependency decision** 
 3. [`docs/reference/ARCHITECTURE.md`](docs/reference/ARCHITECTURE.md) — the workspace shape and
    module map: which crate and file owns what.
 4. [`docs/adr/README.md`](docs/adr/README.md) — why the shape is what it is.
-5. `CLAUDE.md` — build/test commands, release process, and repo conduct.
+5. `AGENTS.md` — build/test commands, release process, and repo conduct.
 6. `CHANGELOG.md` — what changed recently (`[Unreleased]` + the current series; earlier series
    are archived under [`docs/reference/changelog/`](docs/reference/changelog/README.md)).
 7. [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) — open work, pending verification, and

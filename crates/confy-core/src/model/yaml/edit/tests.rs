@@ -2175,7 +2175,7 @@ fn set_trailing_blank_lines_on_a_block_seq_element() {
 #[test]
 fn set_trailing_blank_lines_rejects_an_opaque_node() {
     // Every mutation on or into an opaque span returns Unsupported and leaves
-    // the document untouched (CLAUDE.md, YAML subset backend).
+    // the document untouched (AGENTS.md, YAML subset backend).
     let r = apply_str(
         "base: &b\n  x: 1\nuse: *b\n",
         Mutation::SetTrailingBlankLines {
