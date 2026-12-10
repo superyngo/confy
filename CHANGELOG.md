@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-10
+
+- docs: adopt repo-guides 4.0.0, replacing the frozen repo-docs: `CONTEXT.md` gets the `Guide: repo-guides 4.0.0` line and re-cites its conventions paragraph by rule ID; `AGENTS.md` is the v6 index — the pinned MUST rules plus three `## This repo` lines (the `development.md` pointer with the clippy gate, the review gate, the commit-citation rule); build/test commands, the two test conventions, the release process, the commit-citation trap and check, and Known Risks moved verbatim to [`docs/reference/development.md`](docs/reference/development.md), indexed in [`docs/reference/README.md`](docs/reference/README.md); no `Overrides:` line and no new ADR; `CLAUDE.md` is `@AGENTS.md` (unchanged)
+
 ### 2026-12-09
 
 - docs: agent instruction file is `AGENTS.md`; `CLAUDE.md` is the single line `@AGENTS.md` (repo-guides `docs.instruction-file`, wensdev T11); CONTEXT, ARCHITECTURE, the VS Code README and one test comment point at `AGENTS.md`

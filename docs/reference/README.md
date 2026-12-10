@@ -43,6 +43,9 @@ investigation — lives in [`../spec/`](../spec/README.md), [`../plan/`](../plan
   every host.
 - **[ROW_STATE_MODEL.md](ROW_STATE_MODEL.md)** — row cursor/selection/clipboard state model,
   unified across TUI/desktop/touch.
+- **[development.md](development.md)** — the developer workflow: build/test/lint commands, the two
+  test conventions, the release checklist (which version files move together), the
+  commit-citation rule and its check, known risks.
 - **[RELEASES.md](RELEASES.md)** — where each build ships, how it gets there, current status.
 - **[MSIX_STORE.md](MSIX_STORE.md)** — Microsoft Store (MSIX) packaging and Partner Center
   submission procedure for `crates/confy-tauri/msix/`.

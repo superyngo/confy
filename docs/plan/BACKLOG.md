@@ -84,7 +84,7 @@ record, which then froze, and the action would have disappeared with it.
 Each entry ends with an explicit **Trigger** — the observation that would move it to Open —
 and the date it was last re-read. Without a trigger a "watching" item is indistinguishable
 from a forgotten one. This section is also the **single source of truth for deliberately
-deferred dependency decisions**: `CLAUDE.md` §Known Risks and
+deferred dependency decisions**: `docs/reference/development.md` §Known Risks and
 `docs/reference/ARCHITECTURE.md` §Dependency surface describe the *risk and its measured
 scope* and link here for the decision; they do not restate it.
 

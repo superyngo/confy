@@ -3,6 +3,7 @@
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
 `AGENTS.md`, `CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
 
+Guide: repo-guides 4.0.0
 Profile: dev
 
 | Folder | Holds | Canonical? | Lifecycle |
@@ -39,8 +40,9 @@ recorded in a frozen audit or a reference footnote **also** gets a row; otherwis
 only where nobody looks. The same file holds four more classes that would otherwise have no
 home: work that landed but whose **proof needs a platform or CI job this workstation lacks**,
 items **blocked on a person or third party**, **watched** conditions each with the trigger
-that would reopen them, and every **deliberately deferred dependency decision** (`AGENTS.md`
-§Known Risks and `ARCHITECTURE.md` §Dependency surface link there rather than restate it).
+that would reopen them, and every **deliberately deferred dependency decision**
+([`development.md`](docs/reference/development.md) §Known Risks and `ARCHITECTURE.md`
+§Dependency surface link there rather than restate it).
 
 ## Reading order
 
@@ -50,7 +52,8 @@ that would reopen them, and every **deliberately deferred dependency decision** 
 3. [`docs/reference/ARCHITECTURE.md`](docs/reference/ARCHITECTURE.md) — the workspace shape and
    module map: which crate and file owns what.
 4. [`docs/adr/README.md`](docs/adr/README.md) — why the shape is what it is.
-5. `AGENTS.md` — build/test commands, release process, and repo conduct.
+5. `AGENTS.md` — the conduct index and the repo rules; build/test commands and the release
+   process are in [`docs/reference/development.md`](docs/reference/development.md).
 6. `CHANGELOG.md` — what changed recently (`[Unreleased]` + the current series; earlier series
    are archived under [`docs/reference/changelog/`](docs/reference/changelog/README.md)).
 7. [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) — open work, pending verification, and
@@ -59,9 +62,10 @@ that would reopen them, and every **deliberately deferred dependency decision** 
 ## Conventions
 
 The repository's documentation layout, glossary entry format, status-line value set, and
-freeze-on-landing lifecycle follow the `wens-dev-principles` **docs** domain. UI behavior
-follows its **ui** domain. Deviating from a `MUST` principle in either requires an ADR that
-cites the principle by domain and number.
+freeze-on-landing lifecycle follow `repo-guides` (`docs.folder-set`, `docs.glossary`,
+`docs.status-line`, `docs.freeze`). UI behavior follows the `wens-dev-principles` **ui** domain
+(`dev.engineering`). Deviating from a `MUST` rule in either requires an ADR that cites the rule
+ID (`docs.deviation-adr`).
 
 Working records used to live under `docs/superpowers/{specs,plans,audits,debug}/`; they moved to
 `docs/{spec,plan,audit,debug}/` on 2026-09-09. `CHANGELOG.md` entries written before that date
