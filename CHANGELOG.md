@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-11
+
+- docs: re-pin to repo-guides 5.0.0 (instructions v7; 5.0.0 changes only the work profile): CONTEXT gains `VCS: git`. Skipped instructions v7 hunks: H1 (work MUST rules in the precedence line), H2/H3 (`VCS: none` readings)
+
 ### 2026-12-10
 
 - docs: adopt repo-guides 4.0.0, replacing the frozen repo-docs: `CONTEXT.md` gets the `Guide: repo-guides 4.0.0` line and re-cites its conventions paragraph by rule ID; `AGENTS.md` is the v6 index — the pinned MUST rules plus three `## This repo` lines (the `development.md` pointer with the clippy gate, the review gate, the commit-citation rule); build/test commands, the two test conventions, the release process, the commit-citation trap and check, and Known Risks moved verbatim to [`docs/reference/development.md`](docs/reference/development.md), indexed in [`docs/reference/README.md`](docs/reference/README.md); no `Overrides:` line and no new ADR; `CLAUDE.md` is `@AGENTS.md` (unchanged)
