@@ -19,6 +19,7 @@ carried the change is in `CHANGELOG.md`.
   · `In progress`
 
 `BACKLOG.md` is the one record here that is *not* frozen on landing — see its own scope note.
+Older Done rows archive to [BACKLOG-done.md](BACKLOG-done.md) (`docs.backlog-archive`).
 
 ## Landed
 

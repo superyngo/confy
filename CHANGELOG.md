@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 2026-12-16
 
 - docs: re-pin to repo-guides 5.1.1 (5.1.0 new SHOULDs docs.backlog-archive/docs.changelog-window/docs.summary-line; 5.1.1 a procedure wording fix): no new MUST, instructions stays v7; threshold checks: BACKLOG Done has 35 rows (>10, `docs.backlog-archive` due, left unsplit: row order is not date-sorted, owner to choose); changelog-window n/a (cuts releases)
+- docs: `docs.backlog-archive` applied — rows ranked by the declared `Closed` date, hash-resolved commit time as tiebreak; Done kept its 10 most recent (D35, D1–D6, D32–D34); the other 25 moved verbatim, order kept, to [docs/plan/BACKLOG-done.md](docs/plan/BACKLOG-done.md); `docs/plan/README.md` now names it
 
 ### 2026-12-11
 
