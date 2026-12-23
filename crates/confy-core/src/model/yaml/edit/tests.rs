@@ -603,7 +603,7 @@ fn insert_comment_at_front() {
 #[test]
 fn insert_member_after_leading_comment_is_not_mangled() {
     // A pre-existing standalone comment must keep its newline through the
-    // collect_items/rebuild round-trip (regression for run-together lines).
+    // edit (regression for run-together lines).
     use crate::model::document::{OnCollision, Target};
     let out = apply_str(
         "# header\na: 1\n",

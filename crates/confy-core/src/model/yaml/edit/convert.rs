@@ -2,9 +2,10 @@
 //! scalar notation conversion — split out of `yaml/edit.rs` (Task 15,
 //! 2026-08-11 audit remediation).
 
-use super::block::{commit_reparse, entry_has_opaque_value, entry_indent_depth, entry_key_text};
+use super::block::{commit_reparse, entry_has_opaque_value, entry_key_text};
 use super::flow::{flow_member_line, node_in_flow};
 use super::resolve::resolve_in;
+use super::rows::{entry_column, replace_entry};
 use crate::model::document::MutateError;
 use crate::model::node::{NodeKind, ScalarType, Seg};
 use crate::model::yaml::project::{Target, YamlIndex};
@@ -84,7 +85,7 @@ pub(crate) fn resolve_value_node(
 }
 
 /// Splice `new_value_text` over the value node's text range in the whole document
-/// and reparse atomically (same strategy as `rebuild_and_splice`).
+/// and reparse atomically as one splice.
 pub(crate) fn splice_value_text(
     tree: &SyntaxNode,
     value: &SyntaxNode,
@@ -178,7 +179,7 @@ pub(crate) fn convert_container(
     // Build the new entry text and splice over the whole entry — block ↔ flow
     // changes the value's *line layout*, so a value-only splice would leave a
     // dangling `key:` line or stray space.
-    let indent = entry_indent_depth(&entry);
+    let indent = entry_column(&entry);
     let is_map_entry = entry.kind() == SyntaxKind::MAP_ENTRY;
     let key_prefix = if is_map_entry {
         format!("{}{}", " ".repeat(indent), entry_key_text(&entry))
@@ -256,20 +257,7 @@ pub(crate) fn convert_container(
         }
     };
 
-    splice_entry_text(tree, &entry, &new_entry_text)
-}
-
-/// Splice `new_entry_text` over the entry node's full text range and reparse.
-pub(crate) fn splice_entry_text(
-    tree: &SyntaxNode,
-    entry: &SyntaxNode,
-    new_entry_text: &str,
-) -> Result<(), MutateError> {
-    let full = tree.to_string();
-    let start: usize = entry.text_range().start().into();
-    let end: usize = entry.text_range().end().into();
-    let new_doc = format!("{}{}{}", &full[..start], new_entry_text, &full[end..]);
-    commit_reparse(tree, &new_doc, MutateError::Illegal)
+    replace_entry(tree, &entry, &new_entry_text, MutateError::Illegal)
 }
 
 /// Build single-line flow members from a block collection's entries.
@@ -399,7 +387,7 @@ pub(crate) fn convert_string(
 ) -> Result<(), MutateError> {
     use crate::model::document::KindTarget as KT;
     let (entry, value) = resolve_value_node(idx, path)?;
-    let indent = entry_indent_depth(&entry);
+    let indent = entry_column(&entry);
 
     // A literal/folded block scalar is multi-line — illegal for a member inside an
     // inline flow collection.

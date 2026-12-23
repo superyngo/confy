@@ -1413,7 +1413,7 @@ pub(crate) fn first_comment_token(text: &str) -> Result<SyntaxToken, MutateError
 /// brittle (taplo bakes padding into neighbouring nodes, and a comment line
 /// owns an indent token that is not part of the comment), so the remark
 /// directions below edit the array's *text* and let the parser rebuild it —
-/// the same shape JSON's `rebuild_multiline` and YAML's `rebuild_and_splice`
+/// the same shape JSON's `rebuild_multiline` and YAML's `rows::splice`
 /// use. `start`/`end` are absolute byte offsets into the document.
 fn array_rewrite_span(
     arr: &SyntaxNode,

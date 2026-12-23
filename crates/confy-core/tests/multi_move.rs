@@ -397,7 +397,7 @@ fn random_moves(format: DocFormat, seed: u64) {
                         .root
                         .children
                         .iter()
-                        .any(|c| !is_comment(c) && in_array(&c.path))
+                        .any(|c| !is_comment(c) && !c.read_only && in_array(&c.path))
             }
             _ => matches!(dest.kind, NodeKind::Array),
         };
@@ -427,6 +427,19 @@ fn random_moves(format: DocFormat, seed: u64) {
                     } else {
                         vec![Row::Data(Vec::new(), inner)]
                     }
+                }
+                // A `- key: value` with no other key is that member in a map.
+                Some(Seg::Index(_))
+                    if format == Yaml
+                        && !to_array
+                        && matches!(n.kind, NodeKind::Table)
+                        && n.children.iter().filter(|c| !is_comment(c)).count() == 1
+                        && !before
+                            .serialize_fragment(&n.path)
+                            .trim_start()
+                            .starts_with("-\n") =>
+                {
+                    n.children.iter().flat_map(row).collect()
                 }
                 _ => row(n),
             });

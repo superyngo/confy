@@ -8,6 +8,10 @@ use super::flow::{
 };
 use super::mutations::comment_block_bounds;
 use super::resolve::{reindent, resolve_in};
+use super::rows::{
+    container_column, content_start, entry_column, entry_cuts, insert_at, replace_entry, rows,
+    splice,
+};
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::node::Seg;
 use crate::model::yaml::project::{entry_key_name, walk, Target, YamlIndex};
@@ -50,27 +54,24 @@ pub(crate) fn replace(
             if entry.kind() == SyntaxKind::FLOW_ENTRY {
                 return replace_flow_entry(tree, &entry, fragment);
             }
-            // Detect the entry's indent depth (the INDENT token inside it).
-            let entry_indent = entry_indent_depth(&entry);
-            // Normalize the fragment to indent 0 for parsing, then build a
-            // correctly-indented replacement entry.
+            let column = entry_column(&entry);
+            let at_column = |text: &str| {
+                replace_entry(
+                    tree,
+                    &entry,
+                    &reindent(text, 0, column),
+                    MutateError::Fragment,
+                )
+            };
+            // Normalize the fragment to indent 0 for parsing.
             let frag_trimmed = ensure_newline(&reindent(
                 &ensure_newline(fragment),
                 fragment_indent(fragment),
                 0,
             ));
             // Try to parse fragment as a full `key: value` entry at indent 0.
-            if let Some(new_entry_0) = parse_map_entry_fragment(&frag_trimmed) {
-                // Build the final entry at the target indent by re-building
-                // the entry text with the correct leading spaces.
-                let new_text = reindent(&new_entry_0.text().to_string(), 0, entry_indent);
-                if let Some(new_entry) = parse_map_entry_fragment(&new_text) {
-                    replace_node(&entry, new_entry);
-                } else {
-                    // Edge case: re-parse at correct indent failed (shouldn't happen
-                    // for simple entries); fall back to a whole-document span splice.
-                    splice_node_span(tree, &entry, &new_text)?;
-                }
+            if let Some(new_entry) = parse_map_entry_fragment(&frag_trimmed) {
+                at_column(&new_entry.text().to_string())?;
             } else {
                 // Bare value: replace just the value child of the entry.
                 let new_value = parse_value_fragment(fragment)?;
@@ -82,18 +83,9 @@ pub(crate) fn replace(
                 }) {
                     replace_node(&old_value, new_value);
                 } else {
-                    // Entry currently has no value child (implicit null):
-                    // rebuild the entry by re-parsing the whole entry.
-                    let key_text = entry_key_text(&entry);
-                    let spaces = " ".repeat(entry_indent);
-                    let rebuilt = format!("{spaces}{key_text}: {}\n", fragment.trim());
-                    if let Some(new_entry) = parse_map_entry_fragment(&rebuilt) {
-                        replace_node(&entry, new_entry);
-                    } else {
-                        return Err(MutateError::Fragment(
-                            "could not build replacement entry".into(),
-                        ));
-                    }
+                    // The entry has no value child yet (implicit null).
+                    let key = entry_key_text(&entry);
+                    at_column(&format!("{key}: {}\n", fragment.trim()))?;
                 }
             }
             Ok(())
@@ -126,15 +118,12 @@ pub(crate) fn replace(
                 })
                 .unwrap_or(false);
             if is_element_fragment {
-                let entry_indent = fragment_indent(&entry.text().to_string());
                 let new_text = reindent(
                     &ensure_newline(fragment),
                     fragment_indent(fragment),
-                    entry_indent,
+                    entry_column(&entry),
                 );
-                // The SEQ_ENTRY span includes its own trailing newline, so `new_text`
-                // (exactly one trailing `\n` via `ensure_newline`) substitutes 1:1.
-                return splice_node_span(tree, &entry, &new_text);
+                return replace_entry(tree, &entry, &new_text, MutateError::Fragment);
             }
             // Seq entry: replace the VALUE/MAPPING/SEQUENCE child.
             let new_value = parse_value_fragment(fragment)?;
@@ -155,23 +144,6 @@ pub(crate) fn replace(
         )),
         Target::Opaque(_) => Err(MutateError::Unsupported),
     }
-}
-
-/// Replace `node`'s exact byte span in the document with `new_text`, then
-/// reparse the whole tree. `new_text` must already carry the span's original
-/// trailing-newline state (a MAP_ENTRY/SEQ_ENTRY span includes its newline).
-/// Used where an in-place subtree splice can't express a layout change — an
-/// entry replacement whose re-indent shifts following lines.
-pub(crate) fn splice_node_span(
-    tree: &SyntaxNode,
-    node: &SyntaxNode,
-    new_text: &str,
-) -> Result<(), MutateError> {
-    let whole = tree.to_string();
-    let start: usize = node.text_range().start().into();
-    let end: usize = node.text_range().end().into();
-    let new_doc = format!("{}{}{}", &whole[..start], new_text, &whole[end..]);
-    commit_reparse(tree, &new_doc, MutateError::Fragment)
 }
 
 /// Reparse a rebuilt whole-document string and replace `tree`'s children
@@ -195,20 +167,6 @@ pub(crate) fn replace_node(old: &SyntaxNode, new: SyntaxNode) {
     let parent = old.parent().expect("node has a parent");
     let idx = old.index();
     parent.splice_children(idx..idx + 1, vec![new.into()]);
-}
-
-/// Returns the indent depth of a MAP_ENTRY or SEQ_ENTRY node (spaces before content).
-pub(crate) fn entry_indent_depth(entry: &SyntaxNode) -> usize {
-    for c in entry.children_with_tokens() {
-        if let rowan::NodeOrToken::Token(t) = c {
-            if t.kind() == SyntaxKind::INDENT {
-                return t.text().len();
-            }
-            // First non-trivia token — no indent.
-            break;
-        }
-    }
-    0
 }
 
 /// Ensure a string ends with a newline.
@@ -418,6 +376,7 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
         by_path.entry(p.as_slice()).or_insert(t);
     }
     let full = syntax.to_string();
+    let mut entries = Vec::new();
     let mut cuts = Vec::new();
     // Flow collections lose their items together: which separator goes with an
     // item depends on which of its neighbours survive.
@@ -449,17 +408,14 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
                 Some(Seg::Index(ord)) => flows.entry(e.clone()).or_default().push(*ord),
                 _ => return Err(MutateError::NotFound),
             },
-            // A MAP_ENTRY / SEQ_ENTRY includes its own NEWLINE.
-            Target::MapEntry(e) | Target::Element(e) => {
-                let r = e.text_range();
-                cuts.push((r.start().into(), r.end().into()));
-            }
+            Target::MapEntry(e) | Target::Element(e) => entries.push(e.clone()),
             Target::Comment(first) => {
                 let (start, end, _) = comment_block_bounds(first);
                 cuts.push((start, end));
             }
         }
     }
+    let mut cuts = entry_cuts(&full, &entries, cuts);
     for (flow, ords) in flows {
         cuts.extend(flow_item_cuts(&full, &flow, &ords)?);
     }
@@ -514,13 +470,10 @@ pub(crate) fn find_container(
                         0 => root_prefix_offset(tree, &[]),
                         _ => 0,
                     };
-                    let slots = slot_elements(&container);
                     let entry = i
                         .checked_sub(ahead)
-                        .and_then(|i| slots.get(item_index_of_slot(&container, i)))
-                        .and_then(|e| e.as_node())
-                        .ok_or(MutateError::NotFound)?
-                        .clone();
+                        .and_then(|i| rows(&container).into_iter().nth(i)?.node)
+                        .ok_or(MutateError::NotFound)?;
                     child_collection(&entry).ok_or(MutateError::NotFound)?
                 }
             }
@@ -549,7 +502,7 @@ pub(crate) fn child_collection(entry: &SyntaxNode) -> Option<SyntaxNode> {
 /// flattens the container's children up into ROOT *and* lists ROOT-level comment
 /// blocks (leading `#` lines, before the container) as root children — but those
 /// comments live outside the container (`find_container` returns the inner
-/// MAPPING/SEQUENCE), so the container's slot list (`collect_items`) excludes them.
+/// MAPPING/SEQUENCE), so the container's own `rows` exclude them.
 /// The returned count is how many leading ROOT-level comment **blocks** precede the
 /// container; a caller subtracts it to turn a projection index into a container
 /// index. Always 0 for a non-root container (its projected children are its slots).
@@ -593,121 +546,6 @@ pub(crate) fn root_prefix_offset(tree: &SyntaxNode, parent_path: &[Seg]) -> usiz
     blocks
 }
 
-/// The ordered "slot elements" of a MAPPING or SEQUENCE: each MAP_ENTRY/SEQ_ENTRY
-/// node and each standalone COMMENT token, in document order. Single source of
-/// truth for what counts as an item — `collect_items` and the index lookups all
-/// build on it so their positions can never drift.
-pub(crate) fn slot_elements(
-    container: &SyntaxNode,
-) -> Vec<rowan::NodeOrToken<SyntaxNode, crate::model::yaml::syntax::SyntaxToken>> {
-    container
-        .children_with_tokens()
-        .filter(|c| match c {
-            rowan::NodeOrToken::Node(n) => {
-                matches!(n.kind(), SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY)
-            }
-            rowan::NodeOrToken::Token(t) => t.kind() == SyntaxKind::COMMENT,
-        })
-        .collect()
-}
-
-/// Collect the slot items as verbatim text strings, newline-terminated.
-/// Order matches projection order (same traversal as project.rs). A COMMENT
-/// token excludes its line's trailing NEWLINE (a separate token), so re-add it
-/// to keep comment items newline-terminated like entry items — else
-/// concatenation in `rebuild_and_splice` would run lines together. The
-/// comment line's leading INDENT is a separate container-level token, so it
-/// is prepended here (entry nodes include their own); without it a
-/// previously-existing comment item is re-emitted at column 0, corrupting
-/// nested-block indentation on the next rebuild in the same container.
-pub(crate) fn collect_items(container: &SyntaxNode) -> Vec<String> {
-    let mut items: Vec<String> = Vec::new();
-    let mut pending = String::new();
-    for el in container.children_with_tokens() {
-        match el {
-            rowan::NodeOrToken::Node(n)
-                if matches!(n.kind(), SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY) =>
-            {
-                items.push(n.text().to_string());
-                pending.clear();
-            }
-            rowan::NodeOrToken::Token(t) => match t.kind() {
-                SyntaxKind::COMMENT => {
-                    items.push(format!("{pending}{}\n", t.text().trim_end()));
-                    pending.clear();
-                }
-                SyntaxKind::WHITESPACE | SyntaxKind::INDENT => pending.push_str(t.text()),
-                _ => pending.clear(),
-            },
-            _ => {}
-        }
-    }
-    items
-}
-
-/// Position of an entry `node` among the slot items, matched by node identity (not
-/// text) so duplicate-valued siblings resolve correctly.
-pub(crate) fn item_index_of_node(container: &SyntaxNode, node: &SyntaxNode) -> Option<usize> {
-    slot_elements(container)
-        .iter()
-        .position(|el| matches!(el, rowan::NodeOrToken::Node(n) if n == node))
-}
-
-/// The slot item at which projected row `slot` of the container starts (one past
-/// the last item when there is no such row): a block of `#` lines is one row but
-/// an item per line, and a read-only entry is a row but no item.
-pub(crate) fn item_index_of_slot(container: &SyntaxNode, slot: usize) -> usize {
-    let mut items = 0usize;
-    let mut starts = Vec::new();
-    // Newlines since the last comment line; `None` after anything else.
-    let mut since_comment: Option<u32> = None;
-    for el in container.children_with_tokens() {
-        match el.kind() {
-            SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY => {
-                starts.push(items);
-                items += 1;
-                since_comment = None;
-            }
-            SyntaxKind::OPAQUE => {
-                starts.push(items);
-                since_comment = None;
-            }
-            SyntaxKind::COMMENT => {
-                if since_comment.is_none_or(|n| n >= 2) {
-                    starts.push(items);
-                }
-                items += 1;
-                since_comment = Some(0);
-            }
-            SyntaxKind::NEWLINE => since_comment = since_comment.map(|n| n + 1),
-            _ => {}
-        }
-    }
-    starts.get(slot).copied().unwrap_or(items)
-}
-
-/// Detect the indentation depth of a container's entries (number of leading spaces).
-/// Returns 0 for root-level containers.
-pub(crate) fn container_indent(container: &SyntaxNode) -> usize {
-    // Look at the first MAP_ENTRY or SEQ_ENTRY and count its leading INDENT.
-    for child in container.children() {
-        if matches!(child.kind(), SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY) {
-            // The INDENT token is the first child of the entry (if the entry is indented).
-            for c in child.children_with_tokens() {
-                if let rowan::NodeOrToken::Token(t) = c {
-                    if t.kind() == SyntaxKind::INDENT {
-                        return t.text().len();
-                    }
-                    // If first token is not INDENT, entry is at column 0.
-                    break;
-                }
-            }
-            break;
-        }
-    }
-    0
-}
-
 /// Extract the key name from the item text of a MAP_ENTRY (everything before `: `).
 pub(crate) fn item_key_name(item: &str) -> Option<String> {
     // Strip leading indent, then find the key/value colon at quote-depth 0 so a
@@ -716,15 +554,6 @@ pub(crate) fn item_key_name(item: &str) -> Option<String> {
     let t = item.trim_start().lines().next()?;
     let colon = key_colon(t)?;
     Some(t[..colon].trim_matches('\'').trim_matches('"').to_string())
-}
-
-/// Collect existing map key names from the container.
-pub(crate) fn existing_map_keys(container: &SyntaxNode) -> Vec<String> {
-    container
-        .children()
-        .filter(|n| n.kind() == SyntaxKind::MAP_ENTRY)
-        .map(|e| entry_key_name(&e))
-        .collect()
 }
 
 /// Adapt a fragment for insertion into `container`.
@@ -750,22 +579,31 @@ pub(crate) fn adapt_fragment(
     // element). Into a SEQUENCE it is reindented and passed through as-is; into
     // a MAPPING its `- ` is stripped and the inner value re-adapted.
     if is_element(frag) {
-        // A `-` alone on its line has its value on the lines below: under a key
-        // that block goes one step in from the key.
-        if let Some(body) = frag.trim_start().strip_prefix("-\n").filter(|_| is_mapping) {
-            let key = suggested_key.unwrap_or("placeholder");
-            let body = reindent(&format!("{body}\n"), fragment_indent(body), dest_indent + 2);
-            let spaces = " ".repeat(dest_indent);
-            return Ok((format!("{spaces}{key}:\n{body}"), Some(key.to_string())));
-        }
         if is_mapping {
-            // Strip exactly one `- ` level (a nested-seq element `- - x` keeps
-            // its inner `- x`), then re-adapt as a mapping member. The
+            // Strip exactly one `- ` level, then re-adapt as a mapping member. The
             // suggestion rides along — this is the path a bare scalar array
             // element takes on its way to a `<arrayKey>_<index>` key.
-            let trimmed = frag.trim_start();
-            let inner = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-            return adapt_fragment(inner, true, dest_indent, suggested_key);
+            let frag = reindent(frag, fragment_indent(frag), 0);
+            let after = &frag[1..];
+            let inner = after.trim_start_matches(' ');
+            let column = frag.len() - inner.len();
+            // A list, or a map with more rows than the dash's line holds, is no
+            // member by itself: it goes under a key, one step in.
+            let more_rows = || {
+                let is_row = |l: &str| !l.trim().is_empty() && !l.trim_start().starts_with('#');
+                let mut below = inner.lines().skip(1).filter(|l| is_row(l));
+                is_keyed_line(inner) && below.any(|l| fragment_indent(l) <= column)
+            };
+            let body = match inner.strip_prefix('\n') {
+                Some(body) => body.to_string(),
+                None if is_element(inner) || more_rows() => " ".repeat(column) + inner,
+                None => return adapt_fragment(inner, true, dest_indent, suggested_key),
+            };
+            let key = suggested_key.unwrap_or("placeholder");
+            let from = fragment_indent(&body);
+            let body = reindent(&format!("{body}\n"), from, dest_indent + 2);
+            let spaces = " ".repeat(dest_indent);
+            return Ok((format!("{spaces}{key}:\n{body}"), Some(key.to_string())));
         }
         let reindented = reindent(&format!("{frag}\n"), fragment_indent(frag), dest_indent);
         return Ok((reindented, None));
@@ -792,7 +630,8 @@ pub(crate) fn adapt_fragment(
         }
     } else {
         // Bare value.
-        let val = trimmed.to_string();
+        let shifted = reindent(frag, fragment_indent(frag), dest_indent);
+        let val = shifted.trim_start();
         if is_mapping {
             // Only the synthesized key's *name* changes with `suggested_key`
             // (`<arrayKey>_<index>` for a moved scalar array element; generic
@@ -831,29 +670,6 @@ pub(crate) fn fragment_indent(fragment: &str) -> usize {
     0
 }
 
-/// Build the complete document text with the container's content replaced by `new_content`.
-/// Uses the container's text_range to do a string-level splice on the full document text.
-pub(crate) fn rebuild_and_splice(
-    tree: &SyntaxNode,
-    container: &SyntaxNode,
-    items: &[String],
-) -> Result<(), MutateError> {
-    let full_text = tree.to_string();
-    let offset: usize = container.text_range().start().into();
-    let end_offset: usize = container.text_range().end().into();
-
-    let new_content: String = items.iter().cloned().collect();
-    let new_doc = format!(
-        "{}{}{}",
-        &full_text[..offset],
-        new_content,
-        &full_text[end_offset..]
-    );
-
-    // Re-parse the rebuilt document and replace the whole ROOT.
-    commit_reparse(tree, &new_doc, MutateError::Illegal)
-}
-
 /// A document with no top-level MAPPING/SEQUENCE yet (a genuinely empty YAML
 /// file, or one holding only comments/blank lines — confy's YAML subset has
 /// no other root shape: the parser only ever emits a MAPPING/SEQUENCE at
@@ -870,17 +686,8 @@ fn insert_into_empty_document(
 ) -> Result<(), MutateError> {
     let is_mapping = !is_element(fragment);
     let (new_item, _) = adapt_fragment(fragment, is_mapping, 0, suggested_key)?;
-    let full_text = tree.to_string();
-    let sep = if full_text.is_empty() || full_text.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    commit_reparse(
-        tree,
-        &format!("{full_text}{sep}{new_item}"),
-        MutateError::Fragment,
-    )
+    let end = tree.to_string().len();
+    splice(tree, end, end, &new_item, MutateError::Fragment).map(|_| ())
 }
 
 /// Insert a new member/element into the container at `target`.
@@ -939,44 +746,42 @@ pub(crate) fn insert_all(
         return Ok(());
     }
     let is_mapping = container.kind() == SyntaxKind::MAPPING;
-    let dest_indent = container_indent(&container);
-
-    // Collect existing items.
-    let mut items: Vec<String> = collect_items(&container);
-    let mut existing = if is_mapping {
-        existing_map_keys(&container)
-    } else {
-        Vec::new()
-    };
+    let dest_indent = container_column(tree, &container);
     // Translate the projection index to container-local (drops leading ROOT-level
     // comment blocks the projection lists but the container excludes).
     let offset = root_prefix_offset(tree, &target.parent);
-    let mut at = item_index_of_slot(&container, target.index.saturating_sub(offset));
+    let slot = target.index.saturating_sub(offset);
+    // The members already there: their keys, and where they start.
+    let old: Vec<(String, usize)> = container
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::MAP_ENTRY)
+        .map(|e| (entry_key_name(&e), content_start(&e)))
+        .collect();
+    let mut overwritten: Vec<usize> = Vec::new();
+    let mut items: Vec<(Option<String>, String)> = Vec::new();
 
     for (fragment, suggested_key) in rows {
         // Adapt the fragment to the destination.
-        let (mut item, new_key) =
-            adapt_fragment(fragment, is_mapping, dest_indent, suggested_key.as_deref())?;
+        let fragment = fragment.replace("\r\n", "\n");
+        let (mut item, mut new_key) =
+            adapt_fragment(&fragment, is_mapping, dest_indent, suggested_key.as_deref())?;
+        new_key = new_key.filter(|_| is_mapping);
 
         // Collision check for mappings.
-        if let Some(mut key) = new_key.filter(|_| is_mapping) {
-            if existing.contains(&key) {
+        if let Some(key) = &mut new_key {
+            let taken = |c: &str| {
+                old.iter().any(|(k, _)| k == c)
+                    || items.iter().any(|(k, _)| k.as_deref() == Some(c))
+            };
+            if taken(key) {
                 match on_collision {
-                    OnCollision::Cancel => return Err(MutateError::Collision(key)),
+                    OnCollision::Cancel => return Err(MutateError::Collision(key.clone())),
                     OnCollision::Overwrite => {
-                        // Remove the existing item with this key.
-                        let ci = items
-                            .iter()
-                            .position(|it| item_key_name(it).as_deref() == Some(key.as_str()));
-                        if let Some(ci) = ci {
-                            items.remove(ci);
-                            at -= usize::from(ci < at);
-                        }
+                        items.retain(|(k, _)| k.as_ref() != Some(key));
+                        overwritten.extend(old.iter().filter(|(k, _)| k == key).map(|(_, at)| at));
                     }
                     OnCollision::Rename => {
-                        key = crate::model::node::next_available_key(&key, |c| {
-                            existing.iter().any(|k| k == c)
-                        });
+                        *key = crate::model::node::next_available_key(key, taken);
                         // Rename in the adapted item, not the raw fragment (whose
                         // `- ` is still there), and keep everything from the
                         // key's own colon on: the value can span lines.
@@ -987,12 +792,26 @@ pub(crate) fn insert_all(
                     }
                 }
             }
-            existing.push(key);
         }
-        items.insert(at, item);
-        at += 1;
+        items.push((new_key, item));
     }
 
-    // Rebuild and splice.
-    rebuild_and_splice(tree, &container, &items)
+    let text: String = items.into_iter().map(|(_, item)| item).collect();
+    let (at, grown) = insert_at(tree, &container, slot, &text, MutateError::Illegal)?;
+    if overwritten.is_empty() {
+        return Ok(());
+    }
+    // The members overwritten go last, so the container is never empty.
+    let moved = |old: &usize| match *old >= at {
+        true => old.wrapping_add_signed(grown),
+        false => *old,
+    };
+    let gone: std::collections::HashSet<usize> = overwritten.iter().map(moved).collect();
+    let entries: Vec<SyntaxNode> = tree
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::MAP_ENTRY && gone.contains(&content_start(n)))
+        .collect();
+    let full = tree.to_string();
+    let text = crate::model::cuts::apply(&full, entry_cuts(&full, &entries, Vec::new()));
+    commit_reparse(tree, &text, MutateError::Illegal)
 }

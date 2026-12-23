@@ -40,7 +40,13 @@ impl Gen {
                 g.out.push('\n');
             }
             Toml => g.toml(),
-            Yaml => g.yaml(0),
+            Yaml => {
+                g.yaml(0, false);
+                // Some files have no final newline.
+                if g.rng.one_in(4) && !g.out.ends_with("\n\n") {
+                    g.out.pop();
+                }
+            }
         }
         g.out
     }
@@ -145,14 +151,31 @@ impl Gen {
         }
     }
 
-    fn yaml(&mut self, depth: usize) {
+    /// A block map or list, its first entry behind the dash it belongs to when
+    /// `on_dash`.
+    fn yaml(&mut self, depth: usize, mut on_dash: bool) {
         let pad = "  ".repeat(depth);
         let map = self.rng.one_in(2);
         for i in 0..1 + self.rng.below(4) {
-            self.comment(&pad, "#");
-            let lead = if map { format!("k{i}:") } else { "-".into() };
-            self.out.push_str(&format!("{pad}{lead}"));
-            match self.rng.below(if depth < 3 { 4 } else { 2 }) {
+            if !on_dash {
+                if self.rng.one_in(6) {
+                    self.out.push('\n');
+                }
+                self.comment(&pad, "#");
+                self.out.push_str(&pad);
+            }
+            on_dash = false;
+            if map && self.rng.one_in(8) {
+                let id = self.id();
+                self.out.push_str(&format!("<<: *a{id}\n"));
+                continue;
+            }
+            self.out.push_str(&match (map, self.rng.one_in(8)) {
+                (true, true) => format!("\"k{i}\":"),
+                (true, false) => format!("k{i}:"),
+                _ => "-".into(),
+            });
+            match self.rng.below(if depth < 3 { 6 } else { 3 }) {
                 0 => {
                     let id = self.id();
                     self.out.push_str(&format!(" {id}"));
@@ -164,15 +187,33 @@ impl Gen {
                     self.inline(Yaml, 0);
                     self.out.push('\n');
                 }
+                2 => {
+                    let head = ["|", ">-", "|+"][self.rng.below(3)];
+                    self.out.push_str(&format!(" {head}\n"));
+                    for text in ["[ {", "---", "\n", "# no comment", "\"'"] {
+                        if self.rng.one_in(2) {
+                            let id = self.id();
+                            self.out.push_str(&match text {
+                                "\n" => text.into(),
+                                _ => format!("{pad}  {text} {id}\n"),
+                            });
+                        }
+                    }
+                }
+                3 if !map => {
+                    self.out.push(' ');
+                    self.yaml(depth + 1, true);
+                }
                 _ => {
                     self.out.push('\n');
-                    self.yaml(depth + 1);
+                    self.yaml(depth + 1, false);
                 }
             }
         }
     }
 }
 
+#[allow(dead_code)] // Not every test crate reads the numbers.
 pub fn ids(text: &str) -> Vec<usize> {
     text.split(|c: char| !c.is_ascii_digit())
         .filter(|w| w.len() == 6)

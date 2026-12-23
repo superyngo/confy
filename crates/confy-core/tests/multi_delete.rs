@@ -2,7 +2,7 @@
 //! that were selected.
 
 use confy_core::model::any_doc::AnyDocument;
-use confy_core::model::document::{ConfigDocument, DocFormat, Mutation};
+use confy_core::model::document::{ConfigDocument, DocFormat, MutateError, Mutation};
 use confy_core::model::node::{Node, NodeKind, Path, Seg};
 use confy_core::session::Session;
 
@@ -146,6 +146,14 @@ fn random_deletes(format: DocFormat, seed: u64) {
         let got = doc.apply(Mutation::DeleteMany {
             paths: picked.clone(),
         });
+        // Generated `<<:` entries are read-only, and so is a row that holds one.
+        fn read_only(n: &Node) -> bool {
+            n.read_only || n.children.iter().any(read_only)
+        }
+        if picked.iter().any(|p| read_only(tree.node_at(p).unwrap())) {
+            assert!(matches!(got, Err(MutateError::Unsupported)), "{got:?}");
+            continue;
+        }
         let got = got.unwrap_or_else(|e| panic!("{e}\n{src}\n{picked:?}"));
         assert_eq!(ids(&got), want, "\n{src}\ndeleted {picked:?}\n{got}");
     }

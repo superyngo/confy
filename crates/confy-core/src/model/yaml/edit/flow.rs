@@ -343,19 +343,21 @@ pub(crate) fn insert_flow(
     on_collision: OnCollision,
 ) -> Result<(), MutateError> {
     refuse_comment(fragment)?;
+    // A sequence element leaves its dash behind. What needs a second line, or a
+    // dash, has no place here.
     let frag = fragment.trim();
+    let frag = frag.strip_prefix("- ").unwrap_or(frag).trim();
+    if frag.contains('\n') || frag == "-" || frag.starts_with("- ") {
+        return Err(MutateError::Unsupported);
+    }
     if flow.kind() == SyntaxKind::FLOW_MAP {
         // Build a single-line `key: value` member; a bare value gets a
-        // suggested-or-placeholder key. A sequence element leaves its dash behind.
-        let frag = frag.strip_prefix("- ").unwrap_or(frag).trim_start();
+        // suggested-or-placeholder key.
         let member = if is_keyed_line(frag) {
             frag.to_string()
         } else {
             format!("{}: {frag}", suggested_key.unwrap_or("placeholder"))
         };
-        if member.contains('\n') {
-            return Err(MutateError::Unsupported);
-        }
         let mut members = flow_map_member_texts(flow);
         let new_key = item_key_name(&member);
         let mut final_member = member;
@@ -386,16 +388,11 @@ pub(crate) fn insert_flow(
         members.insert(idx, final_member);
         rebuild_flow(tree, flow, &members)
     } else {
-        // Flow sequence: a bare value (strip a leading `- ` if present).
-        let elem = frag.strip_prefix("- ").unwrap_or(frag).trim().to_string();
-        if elem.contains('\n') {
-            return Err(MutateError::Unsupported);
-        }
         // A keyed row keeps its key in a one-key map, as in the other formats.
-        let elem = if is_keyed_line(&elem) {
-            format!("{{{elem}}}")
+        let elem = if is_keyed_line(frag) {
+            format!("{{{frag}}}")
         } else {
-            elem
+            frag.to_string()
         };
         let mut elems = flow_seq_element_texts(flow);
         let idx = target.index.min(elems.len());

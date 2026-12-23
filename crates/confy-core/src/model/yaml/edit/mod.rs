@@ -10,6 +10,7 @@ mod convert;
 mod flow;
 mod mutations;
 mod resolve;
+mod rows;
 pub(crate) mod spans;
 
 // Re-exported so external callers (yaml/doc.rs, model/convert.rs,

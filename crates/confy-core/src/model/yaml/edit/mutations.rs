@@ -3,12 +3,14 @@
 //! audit remediation).
 
 use super::block::{
-    collect_items, commit_reparse, container_indent, delete_many, ensure_newline,
-    entry_has_opaque_value, find_container, fragment_indent, insert_all, item_index_of_node,
-    item_index_of_slot, parse_map_entry_fragment, parses_as_live_entries, rebuild_and_splice,
+    commit_reparse, delete_many, ensure_newline, entry_has_opaque_value, find_container,
+    fragment_indent, insert_all, parse_map_entry_fragment, parses_as_live_entries,
     root_prefix_offset,
 };
 use super::resolve::{reindent, resolve, resolve_in};
+use super::rows::{
+    container_column, entry_column, insert_at, replace_with_comment, shares_dash_line, splice,
+};
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::node::{NodeKind, NodeTree, Seg};
 use crate::model::slot::Slot;
@@ -140,15 +142,8 @@ pub(crate) fn remark(tree: &SyntaxNode, idx: &YamlIndex, path: &[Seg]) -> Result
             {
                 return Err(MutateError::Unsupported);
             }
-            let container = entry.parent().expect("entry has parent");
-            let items = collect_items(&container);
-            let entry_text = entry.text().to_string();
-            let pos = item_index_of_node(&container, &entry).ok_or(MutateError::NotFound)?;
-
-            let commented = ensure_newline(&comment_out(entry_text.trim_end()));
-            let mut new_items = items.clone();
-            new_items[pos] = commented;
-            rebuild_and_splice(tree, &container, &new_items)
+            let text = comment_out(&entry_text(&entry));
+            replace_with_comment(tree, &entry, &text)
         }
         Target::Comment(first_tok) => {
             let block_text = comment_block_text(&first_tok);
@@ -228,9 +223,7 @@ pub(crate) fn splice_comment_block(
         fragment_indent(text),
         indent,
     ));
-    let full = tree.to_string();
-    let new_doc = format!("{}{}{}", &full[..start], body, &full[end..]);
-    commit_reparse(tree, &new_doc, MutateError::Illegal)
+    splice(tree, start, end, &body, MutateError::Illegal).map(|_| ())
 }
 
 pub(crate) fn edit_comment(
@@ -283,29 +276,22 @@ pub(crate) fn insert_comment(
 
     let container = find_container(tree, &target.parent)?;
     // A one-line flow collection holds no standalone comment (`docs/reference/glossary.md`
-    // "Comment"): `collect_items` would read its `[`/`,`/`]` tokens as block
-    // items and the rebuild would emit the comment *instead of* the collection,
-    // silently destroying it. Reject instead, matching `set_trailing_comment`.
+    // "Comment"). Reject, matching `set_trailing_comment`.
     if matches!(
         container.kind(),
         SyntaxKind::FLOW_MAP | SyntaxKind::FLOW_SEQ
     ) {
         return Err(MutateError::Unsupported);
     }
-    let dest_indent = container_indent(&container);
-    let mut items = collect_items(&container);
-
     // Reindent the comment block to the container's indentation.
     let reindented = ensure_newline(&reindent(
         &ensure_newline(text),
         fragment_indent(text),
-        dest_indent,
+        container_column(tree, &container),
     ));
-
     let offset = root_prefix_offset(tree, &target.parent);
-    let idx = item_index_of_slot(&container, target.index.saturating_sub(offset));
-    items.insert(idx, reindented);
-    rebuild_and_splice(tree, &container, &items)
+    let slot = target.index.saturating_sub(offset);
+    insert_at(tree, &container, slot, &reindented, MutateError::Illegal).map(|_| ())
 }
 
 pub(crate) fn move_nodes(
@@ -457,6 +443,16 @@ pub fn serialize_fragment(syntax: &SyntaxNode, path: &[Seg]) -> String {
     fragment_of(resolve(syntax, path), path)
 }
 
+/// The text of a block entry. The one on a dash's line gets the indentation its
+/// siblings have, so the lines under it keep their distance from it.
+fn entry_text(entry: &SyntaxNode) -> String {
+    let text = entry.text().to_string().trim_end().to_string();
+    match shares_dash_line(entry) {
+        true => " ".repeat(entry_column(entry)) + &text,
+        false => text,
+    }
+}
+
 /// The fragment text of a resolved target (shared by `serialize_fragment` and
 /// index-based lookups that already hold a `Target`). `path` is the target's own
 /// path — needed for a flow-seq element, whose `Target` is the whole collection
@@ -466,12 +462,12 @@ pub(crate) fn fragment_of(target: Option<Target>, path: &[Seg]) -> String {
         Some(Target::MapEntry(entry)) if entry.kind() == SyntaxKind::FLOW_ENTRY => {
             super::flow::flow_member_line(&entry)
         }
-        Some(Target::MapEntry(entry)) => entry.text().to_string().trim_end().to_string(),
+        Some(Target::MapEntry(entry)) => entry_text(&entry),
         Some(Target::Element(entry)) if entry.kind() == SyntaxKind::FLOW_SEQ => match path.last() {
             Some(Seg::Index(ord)) => super::flow::flow_item_text(&entry, *ord).unwrap_or_default(),
             _ => String::new(),
         },
-        Some(Target::Element(entry)) => entry.text().to_string().trim_end().to_string(),
+        Some(Target::Element(entry)) => entry_text(&entry),
         Some(Target::Comment(tok)) => comment_block_text(&tok),
         Some(Target::Opaque(node)) => node.text().to_string().trim_end().to_string(),
         None => String::new(),
