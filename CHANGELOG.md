@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: close step 2 of the 2026-12-23 audit in the backlog. B19 and B20 move to Done as `D46` and `D47`, each with its closing commit
 - docs: track the VS Code extension's Dependabot alerts in the backlog. `B43` covers the 31 open alerts, all from the `@vscode/vsce` packaging tool
 - fix(delete): deleting several rows removes exactly the selected ones, in one edit. `Mutation::DeleteMany` resolves every path before cutting, so the wrong array elements no longer go; a failure changes nothing, the selection clears, copy and cut keep document order, and 200 of 8,000 JSON rows take 26 ms instead of 210 s. A deleted JSON row takes its trailing comment along (audit C2, M5, B4, B24)
+- docs: close the multi-delete fix in the backlog and open what it turned up. B4 and B24 move to Done as `D48` and `D49`; `B44`–`B48` cover slow and unsafe cut-and-paste, a split TOML group that copies nothing, and a leftover JSON comma
 
 ### 2026-12-17
 
