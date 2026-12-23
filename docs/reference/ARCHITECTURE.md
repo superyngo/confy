@@ -184,7 +184,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    dirty_check.rs (per-mutation "does this path carry a constraint" skip)
 crates/confy-core/benches/perf.rs   the `cargo bench -p confy-core` harness (no criterion;
                           plain `main()` + medians, `--nodes N` for a synthetic document)
-crates/confy-core/tests/  21 integration suites + fixtures/. The gates named in the port design
+crates/confy-core/tests/  29 integration suites + fixtures/. The gates named in the port design
                           record: no_fs_gate.rs (§7), serde_roundtrip.rs (§7 #3),
                           session_headless.rs (§7 #4 scripted Session tests, #5 fake-Host
                           `$EDITOR` flow, + dispatch() tests). Round-trip/byte-fidelity:
@@ -192,7 +192,8 @@ crates/confy-core/tests/  21 integration suites + fixtures/. The gates named in 
                           roundtrip_json.rs, roundtrip_yaml.rs, roundtrip_proptest.rs,
                           yaml_scratch.rs, toml_groups.rs (sub-tables of `[[…]]`
                           entries), yaml_values.rs (what a value reads as, and what is
-                          refused), yaml_rows.rs (exact text after a YAML row edit),
+                          refused), yaml_styles.rs (a string style switch keeps the
+                          value), yaml_rows.rs (exact text after a YAML row edit),
                           edit_locality.rs (random edits touch only their own row, all
                           formats), key_repr.rs, hostile_input.rs (nesting cap),
                           insert_after_trailing_comment.rs,

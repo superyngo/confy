@@ -219,8 +219,12 @@ read-only node and rejects every conversion.
 **YAML.** Map and sequence switch **block ↔ flow** (`KindTarget::{Block, Flow}` — the KIND tags
 `[T/B]`/`[T/F]` and `[A/B]`/`[A/F]`), a string switches between its **five** styles
 (`KindTarget::{StringPlain, StringSingle, StringDouble, StringLiteralBlock, StringFolded}`), an
-integer between **dec / hex / oct** (no binary), and a float **plain ↔ exponent**. Three YAML-only
-rejections: a double-quoted string holding a control character (`"\0"`) has no other style; a **block-producing** target on a member of an inline flow collection is refused
+integer between **dec / hex / oct** (no binary), and a float **plain ↔ exponent**. A style switch
+keeps the string's value: the new block header says which final line breaks are text (`|-`, `|`, `|+`)
+and how deep text that starts with a space sits (`|2`), and blank lines and comments below a block
+stay below it. Four YAML-only
+rejections: a text with a line break, a final one included, has no plain or single-quoted form, and
+neither does any switch whose result would read back differently; a double-quoted string holding a control character (`"\0"`) has no other style; a **block-producing** target on a member of an inline flow collection is refused
 outright (and hidden from the `K` popup), and every conversion on or inside an **opaque**
 out-of-subset span returns `Unsupported`.
 

@@ -21,7 +21,7 @@ use crate::model::cst_edit::escape::{encode_basic_string, string_inner, unescape
 use crate::model::document::{ConfigDocument, ConvertAbort, DocFormat};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, ScalarType, Seg};
 use crate::model::value::{Item, Value};
-use crate::model::yaml::edit::{decode_double, encode_double, yaml_unprintable};
+use crate::model::yaml::edit::{decode_block, decode_double, encode_double, yaml_unprintable};
 use crate::model::yaml::project::classify_plain_scalar;
 use crate::schema::{hints, SchemaSource};
 
@@ -660,7 +660,11 @@ fn decode_yaml_string(
         Format::SingleQuoted => strip_quotes(raw, '\'').replace("''", "'"),
         Format::DoubleQuoted => decode_double(strip_quotes(raw, '"')),
         Format::LiteralBlock | Format::Folded => {
-            decode_block(raw, parent_column(node, text), warnings)
+            let (content, rest) = decode_block(raw, parent_column(node, text));
+            if !rest.trim().is_empty() {
+                warnings.push(ConvertWarning::CommentDropped);
+            }
+            content
         }
         _ => raw.trim().to_string(),
     }
@@ -674,80 +678,6 @@ fn parent_column(node: &Node, text: &str) -> usize {
         Some(key) => column(key.start),
         None => column(text[..node.text_range.start].trim_end().len()).saturating_sub(1),
     }
-}
-
-/// Decode a YAML block scalar's raw text (header line included).
-fn decode_block(raw: &str, parent_column: usize, warnings: &mut Vec<ConvertWarning>) -> String {
-    let raw = raw.replace("\r\n", "\n");
-    let Some((header, body)) = raw.split_once('\n') else {
-        return String::new();
-    };
-    let header = header.split([' ', '\t']).next().unwrap_or("");
-    let spaces = |l: &str| l.len() - l.trim_start_matches(' ').len();
-    let indent = match header.chars().find_map(|c| c.to_digit(10)) {
-        Some(n) => parent_column + n as usize,
-        None => body
-            .lines()
-            .find(|l| spaces(l) < l.len())
-            .map_or(usize::MAX, spaces),
-    };
-    // A shallower line cannot be text: it is a comment, and it ends the scalar.
-    let text_end = body
-        .split_inclusive('\n')
-        .take_while(|l| l.trim().is_empty() || spaces(l) >= indent)
-        .map(str::len)
-        .sum();
-    if text_end < body.len() {
-        warnings.push(ConvertWarning::CommentDropped);
-    }
-    let body = &body[..text_end];
-    let lines: Vec<&str> = body.lines().map(|l| &l[spaces(l).min(indent)..]).collect();
-    let kept = lines
-        .iter()
-        .rposition(|l| !l.is_empty())
-        .map_or(0, |i| i + 1);
-    let mut out = if header.starts_with('>') {
-        fold_lines(&lines[..kept])
-    } else {
-        lines[..kept].join("\n")
-    };
-    // Line breaks after the last text line: all, one or none of them stay.
-    let mut breaks = lines.len() - kept + usize::from(kept > 0);
-    if !body.ends_with('\n') {
-        breaks = breaks.saturating_sub(1);
-    }
-    let keep = match (header.contains('+'), header.contains('-')) {
-        (true, _) => breaks,
-        (_, true) => 0,
-        _ => breaks.min(usize::from(kept > 0)),
-    };
-    out.push_str(&"\n".repeat(keep));
-    out
-}
-
-/// Fold a `>` scalar's lines: one line break between two plain lines is a space,
-/// blank lines are breaks, and a further-indented line keeps its own breaks.
-fn fold_lines(lines: &[&str]) -> String {
-    let mut out = String::new();
-    let mut prev: Option<&str> = None;
-    let mut blanks = 0;
-    for line in lines {
-        if line.is_empty() {
-            blanks += 1;
-            continue;
-        }
-        let deeper = |l: &str| l.starts_with([' ', '\t']);
-        match prev {
-            Some(p) if deeper(p) || deeper(line) => blanks += 1,
-            Some(_) if blanks == 0 => out.push(' '),
-            _ => {}
-        }
-        out.push_str(&"\n".repeat(blanks));
-        out.push_str(line);
-        blanks = 0;
-        prev = Some(line);
-    }
-    out
 }
 
 /// Decode a JSON string body. Half of a surrogate pair stands for no character:

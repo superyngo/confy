@@ -1715,7 +1715,7 @@ fn convert_string_to_literal_block() {
         KindTarget::StringLiteralBlock,
     )
     .expect("→literal block");
-    assert_eq!(out, "k: |\n  hi\n");
+    assert_eq!(out, "k: |-\n  hi\n");
 }
 
 #[test]
@@ -1726,7 +1726,7 @@ fn convert_literal_block_to_double() {
         KindTarget::StringDouble,
     )
     .expect("literal→double");
-    assert_eq!(out, "k: \"hi\"\n");
+    assert_eq!(out, "k: \"hi\\n\"\n");
 }
 
 #[test]
@@ -2252,20 +2252,20 @@ fn convert_scalar_keeps_trailing_comment() {
         (
             "h: x  # bind\nk: 1\n",
             KT::StringFolded,
-            "h: >  # bind\n  x\nk: 1\n",
+            "h: >-  # bind\n  x\nk: 1\n",
         ),
-        ("h: 'x' # bind", KT::StringLiteralBlock, "h: | # bind\n  x"),
+        ("h: 'x' # bind", KT::StringLiteralBlock, "h: |- # bind\n  x"),
         (
             "h: |  # bind\n  x\nk: 1\n",
             KT::StringDouble,
-            "h: \"x\"  # bind\nk: 1\n",
+            "h: \"x\\n\"  # bind\nk: 1\n",
         ),
         (
             "h: |  # bind\n  x\nk: 1\n",
             KT::StringFolded,
             "h: >  # bind\n  x\nk: 1\n",
         ),
-        ("h: |\n  x\nk: 1\n", KT::StringDouble, "h: \"x\"\nk: 1\n"),
+        ("h: |\n  x\nk: 1\n", KT::StringDouble, "h: \"x\\n\"\nk: 1\n"),
     ];
     for (src, target, want) in cases {
         let out = convert(src, vec![Seg::Key("h".into())], target)

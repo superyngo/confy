@@ -84,21 +84,39 @@ pub(crate) fn resolve_value_node(
     Ok((entry, value))
 }
 
-/// Splice `new_value_text` over the value node's text range in the whole document
-/// and reparse atomically as one splice.
+/// Splice the one-line `new_value` over the value node's text range in the whole
+/// document and reparse atomically as one splice.
 pub(crate) fn splice_value_text(
     tree: &SyntaxNode,
     value: &SyntaxNode,
-    new_value_text: &str,
+    new_value: &str,
 ) -> Result<(), MutateError> {
-    let full = tree.to_string();
+    let new_doc = with_value_text(&tree.to_string(), value, new_value, None, "");
+    commit_reparse(tree, &new_doc, MutateError::Illegal)
+}
+
+/// The document `full` with `head` (and, for a block scalar, `body`) in place of
+/// `value`. `below` is what the old value's range held besides the value: whole
+/// lines, which go under the new one.
+fn with_value_text(
+    full: &str,
+    value: &SyntaxNode,
+    head: &str,
+    body: Option<&str>,
+    below: &str,
+) -> String {
     let start: usize = value.text_range().start().into();
     let end: usize = value.text_range().end().into();
-    // Preserve the original value's trailing-newline state: callers build the
-    // new value text with a single trailing `\n`, but the replaced range may or
-    // may not already include the newline.
     let old = &full[start..end];
-    let newline = if old.ends_with('\n') { "\n" } else { "" };
+    let line_end = |from: usize| {
+        let at = full[from..].find('\n').map_or(full.len(), |i| from + i);
+        at - usize::from(full[from..at].ends_with('\r'))
+    };
+    let eol = if full[line_end(start)..].starts_with('\r') {
+        "\r\n"
+    } else {
+        "\n"
+    };
     // `tail` is the spacing and `#` comment after the scalar. The parser puts
     // the spacing inside the value node, and a block scalar's comment on its
     // header line; `resume` is where the untouched text continues.
@@ -107,26 +125,33 @@ pub(crate) fn splice_value_text(
         .filter_map(|el| el.into_token())
         .find(|t| t.kind() == SyntaxKind::BLOCK_HEADER);
     let (tail, resume) = if let Some(header) = header {
-        let line = old.lines().next().unwrap_or("");
-        (line[header.text().len()..].to_string(), end)
+        (&full[start + header.text().len()..line_end(start)], end)
     } else {
-        let spacing = &old[old.trim_end().len()..];
-        let line_end = full[end..].find('\n').map_or(full.len(), |i| end + i);
-        let rest = &full[end..line_end];
-        if !spacing.contains('\n') && rest.trim_start().starts_with('#') {
-            (format!("{spacing}{rest}"), line_end)
+        let spacing = start + old.trim_end().len();
+        if !full[spacing..end].contains('\n')
+            && full[end..line_end(end)].trim_start().starts_with('#')
+        {
+            (&full[spacing..line_end(end)], line_end(end))
         } else {
-            (spacing.trim_end_matches('\n').to_string(), end)
+            (full[spacing..end].trim_end_matches(['\r', '\n']), end)
         }
     };
-    let new_value = new_value_text.trim_end_matches('\n');
-    let new_value = match new_value.split_once('\n') {
-        // Block scalar: a comment is only legal on the header line.
-        Some((head, body)) => format!("{head}{}\n{body}", tail.trim_end()),
-        None => format!("{new_value}{tail}"),
+    let mut new = match body {
+        // A comment is only legal on the header line.
+        Some(_) => format!("{head}{}", tail.trim_end()),
+        None => format!("{head}{tail}"),
     };
-    let new_doc = format!("{}{new_value}{newline}{}", &full[..start], &full[resume..]);
-    commit_reparse(tree, &new_doc, MutateError::Illegal)
+    if let Some(body) = body.filter(|b| !b.is_empty()) {
+        new.push_str(eol);
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        new.push_str(&body.replace('\n', eol));
+    }
+    // A final newline that is text has to be there, even at the end of the file.
+    let needs_break = body.is_some() && !head.ends_with('-') && resume == full.len();
+    if old.ends_with('\n') || !below.is_empty() || needs_break {
+        new.push_str(eol);
+    }
+    format!("{}{new}{below}{}", &full[..start], &full[resume..])
 }
 
 pub(crate) fn convert_container(
@@ -397,8 +422,7 @@ pub(crate) fn convert_string(
         ));
     }
 
-    // Decode the current scalar content into a plain Rust string.
-    let content = decode_string_value(&value)?;
+    let (content, below) = decode_text(&entry, &value)?;
     // `"\0"` and the like exist only in double quotes.
     if value.text().to_string().starts_with('"')
         && !matches!(target, KT::StringDouble)
@@ -408,8 +432,13 @@ pub(crate) fn convert_string(
             "content holds a character only a double-quoted string can write".into(),
         ));
     }
+    if matches!(target, KT::StringPlain | KT::StringSingle) && content.contains('\n') {
+        return Err(MutateError::Illegal(
+            "text with a line break (a final one counts) needs double quotes or a block".into(),
+        ));
+    }
 
-    let new_value_text = match target {
+    let (head, body) = match target {
         KT::StringPlain => {
             // Inside a flow collection, a flow indicator character (`,{}[]`)
             // can't survive unquoted anywhere in the scalar — stricter than
@@ -424,39 +453,54 @@ pub(crate) fn convert_string(
                     "content cannot be represented as a plain scalar".into(),
                 ));
             }
-            format!("{content}\n")
+            (content.clone(), None)
         }
-        KT::StringSingle => {
-            if content.contains('\n') {
-                return Err(MutateError::Illegal(
-                    "content with newlines cannot be single-quoted".into(),
-                ));
-            }
-            format!("'{}'\n", content.replace('\'', "''"))
+        KT::StringSingle => (format!("'{}'", content.replace('\'', "''")), None),
+        KT::StringDouble => (format!("\"{}\"", encode_double(&content)), None),
+        _ => {
+            let marker = if target == KT::StringFolded { '>' } else { '|' };
+            let (head, body) = encode_block(&content, indent, marker);
+            (head, Some(body))
         }
-        KT::StringDouble => {
-            format!("\"{}\"\n", encode_double(&content))
-        }
-        KT::StringLiteralBlock => encode_block(&content, indent, '|'),
-        KT::StringFolded => encode_block(&content, indent, '>'),
-        _ => unreachable!(),
     };
+    // A comment under a block scalar can be as deep as a new block's text.
+    let below: String = below
+        .split_inclusive('\n')
+        .map(|l| match l.trim_start() {
+            "" => l.to_string(),
+            comment => format!("{}{comment}", " ".repeat(indent)),
+        })
+        .collect();
+    let new_doc = with_value_text(&tree.to_string(), &value, &head, body.as_deref(), &below);
 
-    splice_value_text(tree, &value, &new_value_text)
+    // What follows the value can become part of it: read it back.
+    let green = crate::model::yaml::parse::parse(&new_doc).map_err(MutateError::Illegal)?;
+    let (_, new_idx) = crate::model::yaml::project::walk(&SyntaxNode::new_root(green), "");
+    let (new_entry, new_value) = resolve_value_node(&new_idx, path)?;
+    if decode_text(&new_entry, &new_value)?.0 != content {
+        return Err(MutateError::Illegal(
+            "the text would read differently in this style".into(),
+        ));
+    }
+    commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
-/// Decode the current scalar / block-scalar value node into its plain content.
+/// The text of `entry`'s string `value`, and the lines below it that a block
+/// scalar's node holds without being its text.
+fn decode_text(entry: &SyntaxNode, value: &SyntaxNode) -> Result<(String, String), MutateError> {
+    let block = value
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::BLOCK_SCALAR);
+    let Some(block) = block else {
+        return Ok((decode_string_value(value)?, String::new()));
+    };
+    let raw = block.text().to_string();
+    let (content, below) = decode_block(&raw, entry_column(entry));
+    Ok((content, below.to_string()))
+}
+
+/// Decode the value node of a string that is not a block scalar.
 pub(crate) fn decode_string_value(value: &SyntaxNode) -> Result<String, MutateError> {
-    // A VALUE may wrap a SCALAR (PLAIN/SINGLE/DOUBLE) or BLOCK_SCALAR.
-    if value.kind() == SyntaxKind::BLOCK_SCALAR {
-        return decode_block_scalar(value);
-    }
-    if let Some(bs) = value
-        .children()
-        .find(|c| c.kind() == SyntaxKind::BLOCK_SCALAR)
-    {
-        return decode_block_scalar(&bs);
-    }
     // Find the scalar token.
     let tok = value
         .descendants_with_tokens()
@@ -493,64 +537,127 @@ pub(crate) fn decode_string_value(value: &SyntaxNode) -> Result<String, MutateEr
     })
 }
 
-/// Decode a BLOCK_SCALAR (`|` literal / `>` folded) into its content.
-/// Pragmatic: strips the header line and de-indents the body by its common
-/// indent. Folded-vs-literal line-folding is not round-tripped — the raw body
-/// lines are joined with `\n` (literal semantics), which is exact for a
-/// single-line body and a faithful superset for multi-line.
-pub(crate) fn decode_block_scalar(bs: &SyntaxNode) -> Result<String, MutateError> {
-    let full = bs.text().to_string();
-    let mut lines = full.split('\n');
-    // First line is the header (`|`, `>`, with optional indicators).
-    let _ = lines.next();
-    let body: Vec<&str> = lines.collect();
-    // Trim a trailing empty line produced by the final newline.
-    let body: Vec<&str> = {
-        let mut b = body;
-        while matches!(b.last(), Some(l) if l.trim().is_empty()) {
-            b.pop();
-        }
-        b
+/// Decode a block scalar's raw text (header line included), and return with it
+/// the lines that are not part of the text: blank lines and comments below it.
+/// `parent_column` is the column of the key or `-` the scalar belongs to.
+pub(crate) fn decode_block(raw: &str, parent_column: usize) -> (String, &str) {
+    let Some((header, body)) = raw.split_once('\n') else {
+        return (String::new(), "");
     };
-    if body.is_empty() {
-        return Ok(String::new());
+    let header = header.split_whitespace().next().unwrap_or("");
+    let spaces = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let indent = match header.chars().find_map(|c| c.to_digit(10)) {
+        Some(n) => parent_column + n as usize,
+        None => body
+            .lines()
+            .find(|l| spaces(l) < l.len())
+            .map_or(usize::MAX, spaces),
+    };
+    // A shallower line cannot be text: it is a comment, and it ends the scalar.
+    let text_end = body
+        .split_inclusive('\n')
+        .take_while(|l| l.trim().is_empty() || spaces(l) >= indent)
+        .map(str::len)
+        .sum();
+    let (body, rest) = body.split_at(text_end);
+    let lines: Vec<&str> = body.lines().map(|l| &l[spaces(l).min(indent)..]).collect();
+    let kept = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |i| i + 1);
+    let mut out = if header.starts_with('>') {
+        fold_lines(&lines[..kept])
+    } else {
+        lines[..kept].join("\n")
+    };
+    // Line breaks after the last text line: all, one or none of them stay.
+    let mut breaks = lines.len() - kept + usize::from(kept > 0);
+    if !body.ends_with('\n') {
+        breaks = breaks.saturating_sub(1);
     }
-    // Common indent = min leading-space of non-blank lines.
-    let indent = body
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    let content = body
-        .iter()
-        .map(|l| {
-            if l.len() >= indent {
-                &l[indent..]
-            } else {
-                l.trim_start()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(content)
+    if header.contains('+') {
+        out.push_str(&"\n".repeat(breaks));
+        return (out, rest);
+    }
+    if !header.contains('-') && kept > 0 && breaks > 0 {
+        out.push('\n');
+    }
+    let text_len: usize = body.split_inclusive('\n').take(kept).map(str::len).sum();
+    (
+        out,
+        &raw[raw.len() - rest.len() - (body.len() - text_len)..],
+    )
 }
 
-/// Encode `content` as a literal (`|`) or folded (`>`) block scalar value text,
-/// indented to `indent + 2`. Always uses the clip chomping default.
-pub(crate) fn encode_block(content: &str, indent: usize, marker: char) -> String {
-    let body_indent = " ".repeat(indent + 2);
-    let mut out = format!("{marker}\n");
-    for line in content.split('\n') {
+/// Fold a `>` scalar's lines: one line break between two plain lines is a space,
+/// blank lines are breaks, and a further-indented line keeps its own breaks.
+fn fold_lines(lines: &[&str]) -> String {
+    let mut out = String::new();
+    let mut prev: Option<&str> = None;
+    let mut blanks = 0;
+    for line in lines {
         if line.is_empty() {
-            out.push('\n');
-        } else {
-            out.push_str(&body_indent);
-            out.push_str(line);
-            out.push('\n');
+            blanks += 1;
+            continue;
         }
+        let deeper = |l: &str| l.starts_with([' ', '\t']);
+        match prev {
+            Some(p) if deeper(p) || deeper(line) => blanks += 1,
+            Some(_) if blanks == 0 => out.push(' '),
+            _ => {}
+        }
+        out.push_str(&"\n".repeat(blanks));
+        out.push_str(line);
+        blanks = 0;
+        prev = Some(line);
     }
     out
+}
+
+/// Encode `content` as a literal (`|`) or folded (`>`) block scalar of the key or
+/// `-` at column `indent`, as `(header, body)`. The header says which final line
+/// breaks are text (`-` none, `+` all), and how deep the text sits when it starts
+/// with a space of its own.
+fn encode_block(content: &str, indent: usize, marker: char) -> (String, String) {
+    let text = content.trim_end_matches('\n');
+    let breaks = content.len() - text.len();
+    let digit = if text.trim_start_matches('\n').starts_with(' ') {
+        "2"
+    } else {
+        ""
+    };
+    let chomp = match breaks {
+        0 => "-",
+        1 if !text.is_empty() => "",
+        _ => "+",
+    };
+    let deeper = |l: &str| l.starts_with([' ', '\t']);
+    let mut body = String::new();
+    let mut prev: Option<&str> = None;
+    let mut blanks = 0;
+    for line in text.split('\n') {
+        if line.is_empty() {
+            blanks += 1;
+            continue;
+        }
+        // A single break between two plain lines would fold into a space.
+        if marker == '>' && prev.is_some_and(|p| !deeper(p) && !deeper(line)) {
+            blanks += 1;
+        }
+        body.push_str(&"\n".repeat(blanks));
+        body.push_str(&" ".repeat(indent + 2));
+        body.push_str(line);
+        body.push('\n');
+        blanks = 0;
+        prev = Some(line);
+    }
+    let blank_lines = if text.is_empty() {
+        breaks
+    } else {
+        breaks.saturating_sub(1)
+    };
+    body.push_str(&"\n".repeat(blank_lines));
+    (format!("{marker}{digit}{chomp}"), body)
 }
 
 /// A string is plain-safe if it needs no quoting: non-empty, no leading YAML
@@ -795,7 +902,7 @@ pub(crate) fn convert_int(
         _ => unreachable!(),
     };
     let sign = if neg { "-" } else { "" };
-    splice_value_text(tree, &value, &format!("{sign}{rendered}\n"))
+    splice_value_text(tree, &value, &format!("{sign}{rendered}"))
 }
 
 pub(crate) fn convert_float(
@@ -827,7 +934,7 @@ pub(crate) fn convert_float(
         }
         _ => unreachable!(),
     };
-    splice_value_text(tree, &value, &format!("{rendered}\n"))
+    splice_value_text(tree, &value, &rendered)
 }
 
 #[cfg(test)]
