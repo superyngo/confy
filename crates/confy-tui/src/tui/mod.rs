@@ -135,6 +135,20 @@ fn full_redraw(
     Ok(())
 }
 
+/// Hand the terminal to `$EDITOR` for the duration of `edit`: cooked mode on the
+/// main screen, then back to the TUI. Every editor spawn goes through here.
+fn with_editor_screen(
+    terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
+    edit: impl FnOnce(),
+) -> Result<()> {
+    let _ = disable_raw_mode();
+    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    edit();
+    let _ = execute!(terminal.backend_mut(), EnterAlternateScreen);
+    let _ = enable_raw_mode();
+    full_redraw(terminal)
+}
+
 fn run_event_loop(
     terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
     app: &mut app::App,
@@ -455,7 +469,13 @@ fn run_event_loop(
                     KeyCode::End => app.action_menu_jump_edge(true),
                     KeyCode::PageUp => app.action_menu_move(-app::ACTION_MENU_PAGE_STEP),
                     KeyCode::PageDown => app.action_menu_move(app::ACTION_MENU_PAGE_STEP),
-                    KeyCode::Enter => app.action_menu_commit(),
+                    KeyCode::Enter => {
+                        app.action_menu_commit();
+                        // The menu's Edit item only stages the edit.
+                        if app.session.pending_external_edit.is_some() {
+                            with_editor_screen(terminal, || app.spawn_pending_external_edit())?;
+                        }
+                    }
                     KeyCode::Esc => app.escape(),
                     _ => {}
                 }
@@ -646,12 +666,7 @@ fn run_event_loop(
                     if app.edit_target_kind() == crate::tui::app::EditKind::Inline {
                         app.begin_inline_edit();
                     } else {
-                        let _ = disable_raw_mode();
-                        let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
-                        app.edit_node();
-                        let _ = execute!(terminal.backend_mut(), EnterAlternateScreen);
-                        let _ = enable_raw_mode();
-                        full_redraw(terminal)?;
+                        with_editor_screen(terminal, || app.edit_node())?;
                     }
                 }
                 keys::KeyAction::EditExternal => {
@@ -664,12 +679,7 @@ fn run_event_loop(
                             });
                         continue;
                     }
-                    let _ = disable_raw_mode();
-                    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
-                    app.edit_node();
-                    let _ = execute!(terminal.backend_mut(), EnterAlternateScreen);
-                    let _ = enable_raw_mode();
-                    full_redraw(terminal)?;
+                    with_editor_screen(terminal, || app.edit_node())?;
                 }
                 keys::KeyAction::AddNode => app.add_node(),
                 keys::KeyAction::IncValue => app.nudge(1),

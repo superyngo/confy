@@ -378,14 +378,10 @@ impl App {
     }
 
     pub fn action_menu_commit(&mut self) {
+        // The menu's Edit item resolves to `Session::begin_external_edit`, which
+        // only stages `pending_external_edit`. The event loop spawns $EDITOR for
+        // it, because the terminal has to be handed over first.
         self.session.apply(Intent::ActionMenuCommit);
-        // The menu's Edit item resolves to `Session::begin_external_edit`
-        // (the async-shaped handshake meant for Web), not `edit_node`'s own
-        // spawn — so a pending edit left behind here still needs the actual
-        // synchronous $EDITOR launch `edit_node` performs directly.
-        if self.session.pending_external_edit.is_some() {
-            self.spawn_pending_external_edit();
-        }
         self.rebuild_rows();
     }
     pub fn exit_action_menu(&mut self) {
@@ -728,7 +724,7 @@ impl App {
     /// Drains a `Session::begin_external_edit`-populated `pending_external_edit`
     /// (set by the Action menu's Edit item) and performs the same synchronous
     /// $EDITOR spawn + apply `edit_node` does inline. HOST SPLIT: spawns $EDITOR.
-    fn spawn_pending_external_edit(&mut self) {
+    pub fn spawn_pending_external_edit(&mut self) {
         let Some(pending) = self.session.pending_external_edit.take() else {
             return;
         };

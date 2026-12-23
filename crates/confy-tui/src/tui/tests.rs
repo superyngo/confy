@@ -700,6 +700,19 @@ fn cut_paste_whole_dotted_table_into_scope() {
 }
 
 #[test]
+fn action_menu_edit_leaves_the_spawn_to_the_event_loop() {
+    // Spawning here would run $EDITOR inside the raw-mode alternate screen.
+    let mut app = app_with("a = 1\n");
+    app.open_action_menu();
+    app.action_menu_commit(); // item 0 is Edit
+    let pending = app.session.pending_external_edit.as_ref();
+    assert_eq!(
+        pending.expect("staged, not spawned").path,
+        vec![Seg::Key("a".into())]
+    );
+}
+
+#[test]
 fn dotted_tables_load_collapsed() {
     // `a.b.c = 1` nests into `a → b → c`; like any branch, `[T/D]` tables start
     // collapsed, so only the top `a` shows until expanded.

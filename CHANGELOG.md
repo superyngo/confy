@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(nudge): stepping a number keeps a quoted key's quotes. `Session::nudge` builds its fragment from `Node.key_literal`, so YAML keys are no longer rewritten and TOML no longer refuses the step (audit M4, B23)
 - fix(tui): saving through a symlink keeps the link. `write_document` resolves the link before its temp-file rename, so the target is updated instead of the link being replaced; Convert shares the path (audit H6, B12)
 - fix(tui): Convert asks before overwriting an existing file. The host sets `ConvertState.dest_exists`, which sends `convert_run` to the confirm step even for a lossless conversion, with an overwrite line in both languages (audit H8, B14)
+- fix(tui): $EDITOR opened from the Action menu gets a usable terminal. One `with_editor_screen` helper leaves raw mode and the alternate screen for every editor spawn; the Action menu only stages the edit now (audit H9, B15)
 
 ### 2026-12-17
 
