@@ -4690,3 +4690,29 @@ fn collision_rename_lands_on_the_original_target() {
         "renamed copy goes in [t]: {out}"
     );
 }
+
+// ---- Nudge keeps the authored key spelling ----
+
+fn nudge_first_row(src: &str, fmt: DocFormat) -> String {
+    let mut s = Session::new(AnyDocument::from_str_as(src, fmt).unwrap());
+    s.nudge(1);
+    s.serialize().unwrap()
+}
+
+#[test]
+fn nudge_keeps_quoted_key() {
+    for (fmt, src, want) in [
+        (DocFormat::Yaml, "\"8080: tcp\": 1\n", "\"8080: tcp\": 2\n"),
+        (DocFormat::Yaml, "'a b': 1  # c\n", "'a b': 2  # c\n"),
+        (DocFormat::Yaml, "a: 1\n", "a: 2\n"),
+        (DocFormat::Toml, "\"a b\" = 1\n", "\"a b\" = 2\n"),
+        (DocFormat::Toml, "\"a.b\" = 1  # c\n", "\"a.b\" = 2  # c\n"),
+        (
+            DocFormat::Json,
+            "{\n  \"a\\\"b\": 1\n}\n",
+            "{\n  \"a\\\"b\": 2\n}\n",
+        ),
+    ] {
+        assert_eq!(nudge_first_row(src, fmt), want, "{fmt:?} {src:?}");
+    }
+}

@@ -1183,6 +1183,9 @@ impl Session {
             Some(v) => v.clone(),
             None => return,
         };
+        // The fragment spells the key as authored: the path holds the decoded
+        // name, which loses the quotes a YAML/TOML key may need.
+        let frag_key = node.key_literal.clone().unwrap_or(frag_key);
         let format = node.format;
         let trailing = node.trailing_comment.clone();
         // A bool flips; a number steps and then re-lands on the schema's
