@@ -305,6 +305,12 @@ impl super::Session {
                     }
                 }
             }
+            Intent::SaveWritten(text) => {
+                if let Some(d) = self.doc.as_mut() {
+                    d.mark_saved_as(text);
+                    self.set_notice(Notice::core(self.lang, "core.save.saved", &[]));
+                }
+            }
             // Schema
             Intent::DetectSchema => {
                 self.pending_schema_fetch = self.detect_and_request_schema();

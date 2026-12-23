@@ -80,12 +80,14 @@ function fakeHandle(name) {
 }
 
 function fakeIo(overrides = {}) {
-  const calls = { send: [], ok: [], err: [], adoptFile: [], afterSaveAs: [], beforeConvertWrite: 0 };
+  const calls = { send: [], ok: [], err: [], adoptFile: [], attachFile: [], afterSaveAs: [], beforeConvertWrite: 0 };
+  const session = {};
   return {
     calls,
     fsAvailable: true,
     canSaveAs: true,
     getSnap: () => ({ doc_format: "Toml" }),
+    getSession: () => session,
     send: (i) => calls.send.push(i),
     batch: (fn) => fn(),
     serialize: () => "key = 1\n",
@@ -95,10 +97,13 @@ function fakeIo(overrides = {}) {
     ok: (msg) => calls.ok.push(msg),
     err: (msg) => calls.err.push(msg),
     adoptFile: (text, format, handle, name) => calls.adoptFile.push({ text, format, handle, name }),
+    attachFile: (handle, name) => calls.attachFile.push({ handle, name }),
     afterSaveAs: (handle, name) => calls.afterSaveAs.push({ handle, name }),
     ...overrides,
   };
 }
+
+const marked = (io, text) => io.calls.send.some((i) => i.SaveWritten === text);
 
 // ---- doQuickSave ----
 console.log("-- doQuickSave() --");
@@ -109,7 +114,7 @@ console.log("-- doQuickSave() --");
   await doQuickSave(io);
   check("existing handle: writes serialized text in place", handle.writable.writes.includes("key = 1\n"));
   check("existing handle: closes the writable", handle.writable.closed === true);
-  check("existing handle: sends Save intent", io.calls.send.includes("Save"));
+  check("existing handle: marks the written text saved", marked(io, "key = 1\n"), JSON.stringify(io.calls.send));
   check("existing handle: reports ok", io.calls.ok.length === 1, JSON.stringify(io.calls.ok));
   check("existing handle: never adopts a file", io.calls.adoptFile.length === 0);
 }
@@ -122,12 +127,12 @@ console.log("-- doQuickSave() --");
   await doQuickSave(io);
   check("no handle: picks a destination and writes", picked.writable.writes.includes("key = 1\n"));
   check(
-    "no handle: adopts the newly picked file",
-    io.calls.adoptFile.length === 1 && io.calls.adoptFile[0].handle === picked,
-    JSON.stringify(io.calls.adoptFile),
+    "no handle: the live document continues in the picked file, not re-parsed",
+    io.calls.attachFile[0]?.handle === picked && io.calls.adoptFile.length === 0,
+    JSON.stringify(io.calls),
   );
   check("no handle: fires afterSaveAs", io.calls.afterSaveAs.length === 1);
-  check("no handle: sends Save intent", io.calls.send.includes("Save"));
+  check("no handle: marks the written text saved", marked(io, "key = 1\n"), JSON.stringify(io.calls.send));
   delete globalThis.window;
 }
 
@@ -144,9 +149,9 @@ console.log("\n-- doSaveAsCopy() --");
   );
   check("exits convert mode first", io.calls.send.includes("ExitConvert"));
   check(
-    "adopts the new handle/name",
-    io.calls.adoptFile.length === 1 && io.calls.adoptFile[0].handle === picked,
-    JSON.stringify(io.calls.adoptFile),
+    "the live document continues in the copy, not re-parsed",
+    io.calls.attachFile[0]?.handle === picked && io.calls.adoptFile.length === 0,
+    JSON.stringify(io.calls),
   );
   check("reports ok with the saved name", io.calls.ok.some((m) => m.includes("copy.toml")), JSON.stringify(io.calls.ok));
   delete globalThis.window;
@@ -171,10 +176,8 @@ console.log("\n-- doSaveAsCopy() --");
 
 {
   // The written text's format is known; the picked name may say nothing (`.conf`)
-  // or lie. Adoption must parse it as what was written.
+  // or lie. Adoption must parse it as what was written. (A save never re-parses.)
   for (const [run, label] of [
-    [(io) => doQuickSave(io), "doQuickSave"],
-    [(io) => doSaveAsCopy(io, "foo.json"), "doSaveAsCopy"],
     [(io) => doConvertWrite(io, "foo.conf.json", '{"key":1}'), "doConvertWrite"],
   ]) {
     globalThis.window = { showSaveFilePicker: async () => fakeHandle("foo.conf") };
@@ -232,6 +235,104 @@ console.log("\n-- doConvertWrite() --");
     JSON.stringify(opts?.types),
   );
   delete globalThis.window;
+}
+
+// ---- the document changes while a write is running ----
+console.log("\n-- slow writes --");
+// A handle whose writes finish only when `release()` is called.
+function slowHandle(name) {
+  const h = fakeHandle(name);
+  const waiting = [];
+  h.createWritable = async () => ({
+    write: async (text) => {
+      await new Promise((r) => waiting.push(r));
+      h.writable.writes.push(text);
+    },
+    close: async () => {},
+  });
+  h.release = async () => {
+    waiting.shift()?.();
+    await tick();
+  };
+  return h;
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+{
+  const handle = slowHandle("a.toml");
+  let text = "v = 1\n";
+  const io = fakeIo({ getHandle: () => handle, serialize: () => text });
+  const saved = doQuickSave(io);
+  await tick();
+  text = "v = 2\n";
+  await handle.release();
+  await saved;
+  check("an edit during the write: only the written text is marked saved", marked(io, "v = 1\n") && !io.calls.send.includes("Save") && !marked(io, "v = 2\n"), JSON.stringify(io.calls.send));
+}
+{
+  const handle = slowHandle("a.toml");
+  let session = {};
+  const io = fakeIo({ getHandle: () => handle, getSession: () => session });
+  const saved = doQuickSave(io);
+  await tick();
+  session = {}; // the user opened another document
+  await handle.release();
+  await saved;
+  check("another document opened during the write is never marked saved", io.calls.send.length === 0, JSON.stringify(io.calls.send));
+}
+for (const [run, label] of [
+  [(io) => doQuickSave(io), "first Save"],
+  [(io) => doSaveAsCopy(io, "a.toml"), "Save As"],
+]) {
+  const handle = slowHandle("a.toml");
+  globalThis.window = { showSaveFilePicker: async () => handle };
+  let session = {};
+  const io = fakeIo({ getSession: () => session });
+  const saved = run(io);
+  await tick();
+  session = {};
+  await handle.release();
+  await saved;
+  check(`${label}: another document opened meanwhile keeps its own file`, handle.writable.writes.length === 1 && io.calls.attachFile.length === 0 && !marked(io, "key = 1\n"), JSON.stringify(io.calls));
+  delete globalThis.window;
+}
+for (const [change, label] of [
+  [(s) => { s.text = "v = 2\n"; }, "an edit"],
+  [(s) => { s.session = {}; }, "another document"],
+  [(s) => { s.raw = true; }, "unapplied Raw text"],
+]) {
+  const handle = slowHandle("out.json");
+  globalThis.window = { showSaveFilePicker: async () => handle };
+  const s = { text: "v = 1\n", session: {}, raw: false };
+  const io = fakeIo({ serialize: () => s.text, getSession: () => s.session, hasUnappliedText: () => s.raw });
+  const saved = doConvertWrite(io, "out.json", '{"v":1}');
+  await tick();
+  change(s);
+  await handle.release();
+  await saved;
+  check(`Convert: ${label} during the write is not replaced by the new file`, handle.writable.writes.length === 1 && io.calls.adoptFile.length === 0, JSON.stringify(io.calls));
+  delete globalThis.window;
+}
+{
+  const handle = slowHandle("a.toml");
+  let text = "v = 1\n";
+  const io = fakeIo({ getHandle: () => handle, serialize: () => text });
+  const first = doQuickSave(io);
+  await tick();
+  text = "v = 2\n";
+  const second = doQuickSave(io);
+  await tick();
+  await handle.release();
+  await handle.release();
+  await Promise.all([first, second]);
+  check("overlapping saves finish in order, the newest text last", JSON.stringify(handle.writable.writes) === JSON.stringify(["v = 1\n", "v = 2\n"]), JSON.stringify(handle.writable.writes));
+}
+{
+  const bad = { getFile: async () => ({ name: "a" }), createWritable: async () => { throw new Error("disk full"); } };
+  const io = fakeIo({ getHandle: () => bad });
+  await doQuickSave(io);
+  const good = fakeHandle("a.toml");
+  await doQuickSave(fakeIo({ getHandle: () => good }));
+  check("a failed write reports, marks nothing, and does not block the next", io.calls.err.length === 1 && io.calls.send.length === 0 && good.writable.writes.length === 1);
 }
 
 // ---- openFromUrl ----

@@ -2824,6 +2824,29 @@ mod helper_tests {
     }
 
     #[test]
+    fn save_written_marks_only_the_text_that_was_written() {
+        use crate::model::any_doc::AnyDocument;
+        use crate::session::Intent;
+
+        for (fmt, text) in [
+            (DocFormat::Toml, "v = 1\n"),
+            (DocFormat::Json, "{ \"v\": 1 }\n"),
+            (DocFormat::Yaml, "v: 1\n"),
+        ] {
+            let mut s = Session::new(AnyDocument::from_str_as(text, fmt).unwrap());
+            s.dispatch(Intent::Nudge(1));
+            let written = s.serialize().unwrap();
+            s.dispatch(Intent::Nudge(1)); // while the host is still writing
+            assert!(s.dispatch(Intent::SaveWritten(written.clone())).is_dirty);
+            // Back at the written text it matches the file; at the text that was
+            // opened it no longer does.
+            assert!(!s.dispatch(Intent::Undo).is_dirty, "{fmt:?}");
+            assert_eq!(s.serialize().unwrap(), written);
+            assert!(s.dispatch(Intent::Undo).is_dirty, "{fmt:?}");
+        }
+    }
+
+    #[test]
     fn nudge_repr_previews_without_mutating() {
         use crate::model::any_doc::AnyDocument;
         use crate::session::Intent;

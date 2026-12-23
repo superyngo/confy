@@ -171,6 +171,7 @@ const io: HostIo = {
   fsAvailable: FS_AVAILABLE && !VSHOST,
   canSaveAs: canSaveAs() && !VSHOST,
   getSnap: () => snap,
+  getSession: () => session,
   send,
   batch,
   serialize: () => session?.serialize() ?? null,
@@ -188,7 +189,7 @@ const io: HostIo = {
     }
   },
   adoptFile: (text, format, handle, name) => {
-    // Saving from Raw write mode keeps the user typing where they were.
+    // Converting from Raw write mode keeps the user typing where they were.
     const el = $<HTMLTextAreaElement>("rawEdit");
     const caret = rawState === "write" ? ([el.selectionStart, el.selectionEnd] as const) : null;
     openText(text, format, handle, name);
@@ -197,6 +198,14 @@ const io: HostIo = {
       el.setSelectionRange(...caret);
     }
   },
+  attachFile: (handle, name) => {
+    fileHandle = handle;
+    fileName = name;
+    setSampleMode(false);
+    session!.setStrictJson(snap!.doc_format === "Json" && /\.json$/i.test(name));
+    send("DetectSchema"); // a relative schema path may resolve now
+  },
+  hasUnappliedText: rawEditDirty,
 };
 
 // ---- bootstrap ----

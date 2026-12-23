@@ -32,6 +32,9 @@ export interface HostIo {
    * `fs.ts`'s `canSaveAs`). */
   canSaveAs: boolean;
   getSnap(): SessionSnapshot | null;
+  /** The open document. Saves are asynchronous, so they compare it afterwards:
+   * a different object means another document was opened meanwhile. */
+  getSession(): Session | null;
   send(i: Intent): void;
   /** Dispatch several intents with a single re-render at the end. */
   batch(fn: () => void): void;
@@ -51,10 +54,14 @@ export interface HostIo {
   afterSaveAs?(handle: FsHandle, name: string): void;
   /** Adopt a freshly written file as the new open document — re-parse `text`
    * and switch to `handle`/`name`, so the app continues editing what was
-   * just saved (like Open). Used by a first Save of a new/sample doc, Save
-   * As, and Convert; an in-place Quick Save to an already-open handle never
-   * calls this since it's already editing that exact file. */
+   * just converted (like Open). Convert only: a save keeps the live document
+   * and calls `attachFile`. */
   adoptFile(text: string, format: ConfigFormat, handle: FsHandle, name: string): void;
+  /** Point the open document at the file it was just saved to. The document
+   * itself stays, with its undo history and any edit made during the write. */
+  attachFile(handle: FsHandle, name: string): void;
+  /** Text typed into the Raw pane but not applied (desktop only). */
+  hasUnappliedText?(): boolean;
 }
 
 export function formatFromName(name: string): ConfigFormat {
@@ -170,6 +177,44 @@ async function deriveName(handle: FsHandle, fallback: string): Promise<string> {
   }
 }
 
+// Writes run one after another: two overlapping writes to one file could finish
+// in the wrong order and leave the older text on disk.
+let lastWrite: Promise<void> = Promise.resolve();
+function queueWrite(job: () => Promise<void>): Promise<void> {
+  const run = lastWrite.then(job);
+  lastWrite = run.catch(() => {});
+  return run;
+}
+
+// Pick a new destination, write `text`, and point `source` at the new file if it
+// is still the open document. Shared by a first Save and Save As.
+async function saveToNewFile(
+  io: HostIo,
+  source: Session | null,
+  text: string,
+  fmt: string,
+  suggested: string,
+  okMsg: (name: string) => string,
+): Promise<void> {
+  try {
+    const picked = await pickSaveFile(fmt, suggested);
+    if (!picked) return; // cancelled (Tauri: null)
+    await writeFile(picked, text);
+    const name = await deriveName(picked, suggested);
+    if (io.getSession() === source) {
+      io.attachFile(picked, name);
+      io.send({ SaveWritten: text });
+    }
+    io.afterSaveAs?.(picked, name);
+    io.ok(okMsg(name));
+  } catch (e) {
+    // Browsers reject `showSaveFilePicker()` with AbortError on cancel
+    // (rather than resolving null like the Tauri path) — treat it the same.
+    if (e instanceof Error && e.name === "AbortError") return;
+    io.err(`save failed: ${String((e as Error).message ?? e)}`);
+  }
+}
+
 // Quick Save: write in place to the currently open handle, or — if there is
 // none yet (a new/unsaved doc) — behave like a first Save As. Unlike
 // `doSaveAsCopy`/`doConvertWrite`, an in-place write to an *already open*
@@ -178,42 +223,33 @@ async function deriveName(handle: FsHandle, fallback: string): Promise<string> {
 // `openSaveConvert` (below) is the separate, explicit "choose a destination /
 // format" flow.
 export async function doQuickSave(io: HostIo): Promise<void> {
-  const text = io.serialize();
+  const source = io.getSession();
+  let text = io.serialize();
   if (text === null) return;
-  const handle = io.getHandle();
-  if (handle) {
-    try {
-      await writeFile(handle, text);
-      io.send("Save");
-      io.ok("Saved");
-    } catch (e) {
-      io.err(`save failed: ${String((e as Error).message ?? e)}`);
-    }
-    return;
-  }
+  let handle = io.getHandle();
   const fmt = io.getSnap()!.doc_format;
   const suggested = ensureExt(io.getFileName() ?? "confy-export", extFor(fmt));
-  if (io.fsAvailable) {
-    try {
-      const picked = await pickSaveFile(fmt, suggested);
-      if (!picked) return; // cancelled (Tauri: null)
-      await writeFile(picked, text);
-      const name = await deriveName(picked, suggested);
-      io.adoptFile(text, writtenFormat(fmt), picked, name);
-      io.afterSaveAs?.(picked, name);
-      io.send("Save");
-      io.ok("Saved");
-    } catch (e) {
-      // Browsers reject `showSaveFilePicker()` with AbortError on cancel
-      // (rather than resolving null like the Tauri path) — treat it the same.
-      if (e instanceof Error && e.name === "AbortError") return;
-      io.err(`save failed: ${String((e as Error).message ?? e)}`);
-    }
+  if (!handle && !io.fsAvailable) {
+    downloadText(suggested, text);
+    io.afterDownload?.(suggested, "Downloaded");
+    io.send("Save");
     return;
   }
-  downloadText(suggested, text);
-  io.afterDownload?.(suggested, "Downloaded");
-  io.send("Save");
+  return queueWrite(async () => {
+    // While this waited its turn the document may have changed or got a file.
+    if (io.getSession() === source) {
+      text = io.serialize()!;
+      handle = io.getHandle();
+    }
+    if (!handle) return saveToNewFile(io, source, text!, fmt, suggested, () => "Saved");
+    try {
+      await writeFile(handle, text!);
+      if (io.getSession() === source) io.send({ SaveWritten: text! });
+      io.ok("Saved");
+    } catch (e) {
+      io.err(`save failed: ${String((e as Error).message ?? e)}`);
+    }
+  });
 }
 
 // Open the unified "Save / Convert" panel. Convert is document-scoped (ADR
@@ -233,29 +269,19 @@ export function openSaveConvert(io: HostIo): void {
 }
 
 // Faithful "save a copy" of the live document (byte-for-byte `serialize()`),
-// used when the panel's format equals the open format. Adopts the new file
-// as the open document (see `HostIo.adoptFile`) — the app continues editing
-// what was just saved, like Open.
+// used when the panel's format equals the open format. The document continues
+// in the new file.
 export async function doSaveAsCopy(io: HostIo, path: string): Promise<void> {
+  const source = io.getSession();
   const text = io.serialize();
   if (text === null) return;
   const fmt = io.getSnap()!.doc_format;
   const baseName = ensureExt(path.split("/").pop() || "confy-export", extFor(fmt));
   io.send("ExitConvert");
   if (io.fsAvailable) {
-    try {
-      const handle = await pickSaveFile(fmt, baseName);
-      if (!handle) return; // cancelled (Tauri: null)
-      await writeFile(handle, text);
-      const name = await deriveName(handle, baseName);
-      io.adoptFile(text, writtenFormat(fmt), handle, name);
-      io.afterSaveAs?.(handle, name);
-      io.ok(`Saved copy → ${name}`);
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return; // browser cancel
-      io.err(`save failed: ${String((e as Error).message ?? e)}`);
-    }
-    return;
+    return queueWrite(() =>
+      saveToNewFile(io, source, text, fmt, baseName, (name) => `Saved copy → ${name}`),
+    );
   }
   downloadText(baseName, text);
   io.afterDownload?.(baseName, "Downloaded");
@@ -265,33 +291,39 @@ export async function doSaveAsCopy(io: HostIo, path: string): Promise<void> {
 // supports it, else download. The Save-As picker gets the *target* format
 // (derived from the output path core produced), not the source `doc_format`.
 // Adopts the new file as the open document (see `HostIo.adoptFile`) — the app
-// continues editing what was just converted, like Open.
+// continues editing what was just converted, like Open — unless the document
+// changed during the write, which the new file does not contain.
 export async function doConvertWrite(
   io: HostIo,
   path: string,
   text: string,
 ): Promise<void> {
+  const source = io.getSession();
+  const before = io.serialize();
   io.beforeConvertWrite?.();
   const baseName = path.split("/").pop() ?? "confy-converted";
   if (io.fsAvailable) {
     const target = targetTagFor(path);
     const outExt = extFor(target);
-    try {
-      const handle = await pickSaveFile(
-        target,
-        ensureExt(baseName, outExt),
-      );
-      if (!handle) return; // cancelled (Tauri: null)
-      await writeFile(handle, text);
-      const name = await deriveName(handle, baseName);
-      io.adoptFile(text, writtenFormat(target), handle, name);
-      io.afterSaveAs?.(handle, name);
-      io.ok(`Converted → ${name}`);
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return; // browser cancel
-      io.err(`convert write failed: ${String((e as Error).message ?? e)}`);
-    }
-    return;
+    return queueWrite(async () => {
+      try {
+        const handle = await pickSaveFile(
+          target,
+          ensureExt(baseName, outExt),
+        );
+        if (!handle) return; // cancelled (Tauri: null)
+        await writeFile(handle, text);
+        const name = await deriveName(handle, baseName);
+        const unchanged =
+          io.getSession() === source && io.serialize() === before && !io.hasUnappliedText?.();
+        if (unchanged) io.adoptFile(text, writtenFormat(target), handle, name);
+        io.afterSaveAs?.(handle, name);
+        io.ok(`Converted → ${name}`);
+      } catch (e) {
+        if (e instanceof Error && e.name === "AbortError") return; // browser cancel
+        io.err(`convert write failed: ${String((e as Error).message ?? e)}`);
+      }
+    });
   }
   downloadText(baseName, text);
   io.afterDownload?.(baseName, "Converted (downloaded)");

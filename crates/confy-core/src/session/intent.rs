@@ -260,6 +260,9 @@ pub enum Intent {
     PromptKey(char),
     QuitRequested,
     Save,
+    /// The host finished writing this text. Unlike `Save`, edits made while an
+    /// asynchronous write was running stay unsaved.
+    SaveWritten(String),
 
     // ---- i18n ----
     /// Switch the UI language. A string (not the `Lang` enum) to keep the wasm

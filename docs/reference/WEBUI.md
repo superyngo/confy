@@ -511,7 +511,12 @@ shapes round-trip). Key types:
   edited text — one route for every node kind, comments included — and **stays open** if the
   commit was rejected (`doc_revision` did not move) so the user keeps what they typed.
 - **File I/O — File System Access API with download fallback.** All file I/O is
-  host-owned (`web/fs.ts`); core `Intent::Save` only clears the dirty flag. In the middle of
+  host-owned (`web/fs.ts`); core only tracks the dirty flag. Writes are asynchronous, so a host
+  reports them with `SaveWritten(text)`: only that text counts as saved, and an edit made during
+  the write stays dirty. `host-io.ts` runs writes one after another, and changes nothing if
+  another document was opened meanwhile. A first Save and Save As keep the live document and its
+  undo history (`attachFile`); Convert opens the new file (`adoptFile`) unless the document changed
+  during the write. In the middle of
   the header row — after Open, before `editGroup` and `#btnMore`, which occupy the right side —
   sits a **`.split-btn`**: `#btnSave` saves in place (`doSave`) and the
   adjoining `#btnSaveAs` opens the Save / Convert panel (above) — touch instead has one Save

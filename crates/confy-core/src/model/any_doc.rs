@@ -60,6 +60,11 @@ impl AnyDocument {
         delegate!(self, d => d.mark_saved())
     }
 
+    /// Set the dirty baseline to `text`, what the host actually wrote.
+    pub fn mark_saved_as(&mut self, text: String) {
+        delegate!(self, d => d.mark_saved_as(text))
+    }
+
     /// Re-parse the document from a serialized snapshot string (undo/redo restore).
     pub fn replace_from_str(&mut self, s: &str) -> Result<(), MutateError> {
         delegate!(self, d => d.replace_from_str(s))

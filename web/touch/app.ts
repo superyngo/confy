@@ -169,6 +169,7 @@ const io: HostIo = {
   fsAvailable: FS_AVAILABLE,
   canSaveAs: canSaveAs(),
   getSnap: () => snap,
+  getSession: () => session,
   send,
   batch,
   serialize: () => session?.serialize() ?? null,
@@ -187,6 +188,13 @@ const io: HostIo = {
     firefoxIosSaveHint(filename);
   },
   adoptFile: (text, format, handle, name) => openText(text, format, handle, name),
+  attachFile: (handle, name) => {
+    fileHandle = handle;
+    fileName = name;
+    setSampleMode(false);
+    session!.setStrictJson(snap!.doc_format === "Json" && /\.json$/i.test(name));
+    send("DetectSchema"); // a relative schema path may resolve now
+  },
 };
 const openKindRow = (r: ViewRow) => openKindSheet(r.path);
 function pathOf(row: HTMLElement | null): Path | null {

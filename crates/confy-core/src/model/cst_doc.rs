@@ -351,8 +351,14 @@ impl CstDocument {
 
     /// Reset the dirty baseline so `is_dirty()` returns false.
     pub fn mark_saved(&mut self) {
-        self.original = self.serialize();
-        self.dirty = false;
+        self.mark_saved_as(self.serialize());
+    }
+
+    /// Set the dirty baseline to `text`, what the host actually wrote. Edits made
+    /// since then stay dirty.
+    pub fn mark_saved_as(&mut self, text: String) {
+        self.dirty = self.serialize() != text;
+        self.original = text;
     }
 
     /// Re-parse the document from a serialized snapshot string (undo/redo restore).

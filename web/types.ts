@@ -385,6 +385,7 @@ export type Intent =
   | "Undo" | "Redo"
   // Lifecycle
   | "Escape" | { PromptKey: string } | "QuitRequested" | "Save"
+  | { SaveWritten: string }
   // i18n
   | { SetLang: string }
   | { SetHostNotice: { key: string; args: string[]; source: NoticeSource } }
