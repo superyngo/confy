@@ -57,13 +57,16 @@ pub(crate) mod tests {
     #[test]
     fn edit_text_reads_back_editor_output() {
         let _g = ENV_LOCK.lock();
-        let script = tempfile::Builder::new().suffix(".sh").tempfile().unwrap();
-        std::fs::write(script.path(), "#!/bin/sh\necho 'port = 9090' > \"$1\"\n").unwrap();
+        let script = tempfile::Builder::new()
+            .suffix(".sh")
+            .tempfile()
+            .unwrap()
+            .into_temp_path(); // closed: Linux refuses to run a file open for writing
+        std::fs::write(&script, "#!/bin/sh\necho 'port = 9090' > \"$1\"\n").unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(script.path(), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
-            std::env::set_var("EDITOR", script.path());
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::env::set_var("EDITOR", &script);
             let out = edit_text("port = 8080\n", DocFormat::Toml).unwrap();
             assert_eq!(out.trim(), "port = 9090");
         }
@@ -75,17 +78,20 @@ pub(crate) mod tests {
         // `$EDITOR` carrying flags (`code --wait` style): the flag must become
         // an argument, and the temp file must carry the document's extension.
         let _g = ENV_LOCK.lock();
-        let script = tempfile::Builder::new().suffix(".sh").tempfile().unwrap();
+        let script = tempfile::Builder::new()
+            .suffix(".sh")
+            .tempfile()
+            .unwrap()
+            .into_temp_path(); // closed: Linux refuses to run a file open for writing
         std::fs::write(
-            script.path(),
+            &script,
             "#!/bin/sh\n[ \"$1\" = \"--flag\" ] || exit 3\ncase \"$2\" in *.yaml) echo \"ok: $1\" > \"$2\";; *) exit 4;; esac\n",
         )
         .unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(script.path(), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
-            std::env::set_var("EDITOR", format!("{} --flag", script.path().display()));
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::env::set_var("EDITOR", format!("{} --flag", script.display()));
             let out = edit_text("a: 1\n", DocFormat::Yaml).unwrap();
             assert_eq!(out.trim(), "ok: --flag");
         }

@@ -749,11 +749,15 @@ fn edit_node_comment_unmodified_editor_is_a_noop() {
     let ci = comment_row(&app);
     app.session.cursor = app.rows[ci].path.clone();
     let _g = crate::tui::editor::tests::ENV_LOCK.lock();
-    let script = tempfile::Builder::new().suffix(".sh").tempfile().unwrap();
-    std::fs::write(script.path(), "#!/bin/sh\nexit 0\n").unwrap();
+    let script = tempfile::Builder::new()
+        .suffix(".sh")
+        .tempfile()
+        .unwrap()
+        .into_temp_path(); // closed: Linux refuses to run a file open for writing
+    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(script.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var("EDITOR", script.path());
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("EDITOR", &script);
     app.edit_node();
     assert!(
         app.session.notice.is_none(),

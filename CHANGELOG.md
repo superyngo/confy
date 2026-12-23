@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(web): unapplied Raw text is saved with its file and never written over another. Every save route (Save, Save As / Convert, native menu) applies a dirty Raw buffer first and stops if that fails; opening another document asks before discarding it and leaves Raw write mode, so the old text can no longer be saved over the new file (audit C1 and H10, B3 and B16)
 - docs: close step 1 of the 2026-12-23 audit in the backlog. B3, B9, B11, B12, B14–B17, B22 and B23 move to Done as `D36`–`D45`, each with its closing commit
 - fix(deps): clear the 11 RustSec advisories. Lockfile-only update of cookie, form_urlencoded, rustls, rustls-webpki, serde_json, url and webpki-roots; `cargo audit` reports no vulnerability (audit M1, B20)
+- test(tui): the $EDITOR tests pass on Linux. Three tests ran a script they still held open for writing, which Linux refuses ("Text file busy") and macOS allows; the script is closed first now
 
 ### 2026-12-17
 
