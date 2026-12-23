@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-23
+
+- docs: record the 2026-12-23 code audit — 4 Critical, 13 High, 15 Medium, 8 Low — in [`docs/audit/2026-12-23-code-audit.md`](docs/audit/2026-12-23-code-audit.md), and open them as BACKLOG `B3`–`B42`
+
 ### 2026-12-17
 
 - docs: re-pin to repo-guides 5.2.0 (5.1.2 nest-only, 5.1.3 work-only, 5.2.0 new SHOULDs conduct.sync-on-touch/conduct.backup-ledger — none apply here, no new MUST, no template change)

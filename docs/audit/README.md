@@ -11,7 +11,8 @@ carried the change is in `CHANGELOG.md`.
 
 ## In progress
 
-Nothing open.
+- [Code audit — silent data loss at the edit, convert and save edges](2026-12-23-code-audit.md)
+  · `In progress` — findings tracked as `B3`–`B42` in [`../plan/BACKLOG.md`](../plan/BACKLOG.md)
 
 ## Landed
 
