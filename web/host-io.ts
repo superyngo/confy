@@ -154,12 +154,12 @@ export async function openFromUrl(
     format: ConfigFormat,
     handle: null,
     name: string,
-  ) => void,
+  ) => void | Promise<unknown>,
   url: string,
 ): Promise<boolean> {
   try {
     const { name, text, contentType } = await fetchUrlFile(url);
-    openText(text, formatFromNameOrType(name, contentType), null, name);
+    await openText(text, formatFromNameOrType(name, contentType), null, name);
     return true;
   } catch (e) {
     io.err(`Open URL failed: ${String((e as Error).message ?? e)}`);

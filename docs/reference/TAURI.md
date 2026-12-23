@@ -47,7 +47,7 @@ removed rather than kept in sync.
 (`isTauri()` guard) and is called from the top of `ui.ts`'s `main()`, **before** `await
 load(wasmUrl)` and **not awaited** — menu construction is several async IPC round-trips and
 must not delay the wasm boot; this also means the menu is visible during the startup gap, and
-Quit uses `PredefinedMenuItem` so it still works if wasm init fails (About is a custom item that
+Quit still works if wasm init fails, because it only closes the window (About is a custom item that
 needs the wasm Session — see below). `rebuildMenu()`
 rebuilds and reinstalls it (`setAsAppMenu()`) on language change and after every recent-files
 mutation, re-reading labels via `t()`, the recent list, and `getLang()` each time; an in-flight
@@ -55,7 +55,7 @@ flag drops concurrent rebuilds.
 
 **Structure:** File (New ▸ TOML `CmdOrCtrl+N`/JSON/YAML — discards the current doc and loads
 the built-in sample in the chosen format, i.e. `loadSample(format, openSample)`, the same
-fallback `main()` takes with no startup file/URL; no confirmation, matching a browser refresh /
+fallback `main()` takes with no startup file/URL; asks first when there are unsaved edits /
 Open ▸ Browse Local File `CmdOrCtrl+O` (native picker, unchanged `doOpen`) / Open from URL…
 (the existing combined open modal, `openUrlModal()` focuses the URL field directly instead of
 the Browse button) / Open Recent ▸ dynamic submenu / Save `CmdOrCtrl+S` / Save As),
@@ -69,8 +69,16 @@ submenu ("About confy"/Hide/HideOthers/ShowAll/Quit) since `setAsAppMenu()` repl
 entire default menu bar including Cmd+Q; "About confy" is a custom `MenuItem` (not
 `Predefined`) using the same `EnterHelp`+`ToggleHelpTab` handler as the Help menu's About, so
 it opens the in-app About overlay instead of macOS's native About panel — one consistent
-About surface across platforms. Windows has no app submenu, so a `Predefined` Quit sits at
+About surface across platforms. Windows has no app submenu, so Quit sits at
 the bottom of File instead (`navigator.platform`/`userAgentData` check).
+
+**Quit and close.** Quit is a custom item that calls `getCurrentWindow().close()`. A `Predefined`
+Quit ends the process at once (`terminate:` on macOS, which tao gives no way to stop), so unsaved
+edits would be lost. Every close then reaches `guardClose` (`web/unsaved.ts`), whose
+`onCloseRequested` handler asks when there are unsaved edits. The app exits with its only window.
+This needs `core:window:allow-close` and, because the JS wrapper destroys the window after the
+handler, `core:window:allow-destroy`; without the latter the window could not be closed at all.
+Dock ▸ Quit and logging out of macOS still end the process without asking.
 
 **`PredefinedMenuItem.item` gotcha:** every predefined kind is a plain Rust unit variant
 serialized as a bare string (`"Quit"`, `"Hide"`, …) — **except** `About`, which the Rust side

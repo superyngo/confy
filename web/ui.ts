@@ -48,6 +48,7 @@ import { addPickerItemHTML } from "./add-picker-items.js";
 import { helpBodyHTML } from "./help-content.js";
 import { applyStaticI18n, availableLangs, getLang, LANG_DISPLAY_NAMES, setLang, t, tArgs } from "./i18n.js";
 import type { Lang } from "./i18n.js";
+import { askConfirm, guardClose } from "./unsaved.js";
 import { resolveClick, resetAnchor, rowsInRect, setAnchor } from "./select.js";
 import { foldedEntries, type ToolbarEntry } from "./toolbar-fold.js";
 import { installDnd } from "./dnd.js";
@@ -225,17 +226,15 @@ function chooseLang(lang: Lang) {
 
 // Menu > File > New > <format>: same as reloading the page with no startup
 // file/URL — discard the current doc and load the built-in sample in the
-// chosen format. No confirmation, matching a browser refresh's unconditional
-// discard — except for unapplied Raw text.
+// chosen format.
 async function doNew(format: SampleFormat): Promise<void> {
-  if (!(await confirmDropRawEdit())) return;
+  if (!(await confirmDiscard())) return;
   loadSample(format, openSample);
 }
 
 // Menu > File > Open Recent handler: reopen a previously-known Tauri path.
 // Missing file (deleted/moved on disk) drops it from the list with an error.
 async function openRecentPath(path: string): Promise<void> {
-  if (!(await confirmDropRawEdit())) return;
   const opened = await openTauriPath(path);
   if (!opened) {
     recentRemove(path);
@@ -243,7 +242,7 @@ async function openRecentPath(path: string): Promise<void> {
     setStatus("", t("web.menu.recentGone"));
     return;
   }
-  openText(opened.text, formatFromName(opened.name), opened.handle, opened.name);
+  if (!(await replaceDocument(opened.text, formatFromName(opened.name), opened.handle, opened.name))) return;
   recentAdd(path, opened.name);
   void rebuildMenu();
 }
@@ -292,6 +291,7 @@ async function main() {
     bindGlobal();
     return;
   }
+  guardClose(hasUnsavedEdits, confirmDiscard);
   // Desktop (Tauri): open a file passed on the command line; else ?url= deep-link; else sample.
   const startup = await tauriStartupFile();
   const urlParam = new URLSearchParams(location.search).get("url");
@@ -521,10 +521,22 @@ function flushRawEdit(): boolean {
   return !rawEditDirty() || applyRawEdit();
 }
 
-// Opening another document drops the Raw buffer: ask first when it is dirty.
-// Resolves false when the user wants to stay.
-async function confirmDropRawEdit(): Promise<boolean> {
-  return !rawEditDirty() || askConfirm(t("web.raw.discard-confirm"), t("web.common.discard"));
+// Edits that are not in the file yet: the document's, or unapplied Raw text.
+function hasUnsavedEdits(): boolean {
+  return rawEditDirty() || !!session?.isDirty();
+}
+
+// Ask before unsaved edits are dropped. Resolves false when the user stays.
+async function confirmDiscard(): Promise<boolean> {
+  return !hasUnsavedEdits() || askConfirm(t("web.unsaved.confirm"), t("web.common.discard"));
+}
+
+// Open another document in place of this one, asking first. The question comes
+// last, after the file picker or the download, so it covers edits made meanwhile.
+async function replaceDocument(...args: Parameters<typeof openText>): Promise<boolean> {
+  if (!(await confirmDiscard())) return false;
+  openText(...args);
+  return true;
 }
 
 // The document under Raw write mode was replaced, so its buffer and baseline
@@ -534,40 +546,6 @@ function dropRawWrite() {
   rawWriteBaseline = null;
   rawState = "view";
   applyRawChrome();
-}
-
-// In-page confirmation dialog (`#confirm-modal`), deliberately NOT
-// `window.confirm`: VS Code builds its webview iframe with
-// `sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock
-// allow-downloads"` — no `allow-modals` — so Chromium resolves a native
-// `confirm()` to `false` without ever prompting (measured 2026-09-16 with
-// those exact flags). That silently trapped Raw write mode in that host:
-// Escape and the Tree/Raw toggle both took the "user said no" branch forever.
-// One in-page dialog keeps all three hosts on ONE code path (no VSHOST
-// branch) — `web/no-native-modal.spec.mjs` guards against a relapse.
-function askConfirm(message: string, okLabel: string): Promise<boolean> {
-  const modal = $("confirm-modal");
-  const ok = $<HTMLButtonElement>("confirmOk");
-  $("confirmMsg").textContent = message;
-  ok.textContent = okLabel;
-  modal.classList.remove("hidden");
-  ok.focus();
-  return new Promise<boolean>((resolve) => {
-    const done = (answer: boolean) => {
-      modal.classList.add("hidden");
-      modal.onkeydown = null;
-      resolve(answer);
-    };
-    ok.onclick = () => done(true);
-    $("confirmCancel").onclick = () => done(false);
-    // Keys are handled on the dialog itself (focus sits on its OK button), and
-    // stopped there so the tree's global delegation never sees them.
-    modal.onkeydown = (ev) => {
-      ev.stopPropagation();
-      if (ev.key === "Escape") done(false);
-      else if (ev.key === "Enter") done(true);
-    };
-  });
 }
 
 // R7: Escape exits write mode back to Raw view, peeling core's pending edit
@@ -1757,13 +1735,11 @@ function saveCopy(path: string) {
 // browser, so the paste modal is no longer needed.
 async function doOpen() {
   if (VSHOST) return; // tab-bound document — opening is VS Code's job
-  if (!(await confirmDropRawEdit())) return;
   if (FS_AVAILABLE) {
     const opened = await pickOpenFile();
     if (!opened) return;
     const fmt = formatFromName(opened.name);
-    openText(opened.text, fmt, opened.handle, opened.name);
-    if (opened.path) {
+    if ((await replaceDocument(opened.text, fmt, opened.handle, opened.name)) && opened.path) {
       recentAdd(opened.path, opened.name);
       void rebuildMenu();
     }
@@ -1782,7 +1758,7 @@ function openViaFileInput() {
     const file = input.files?.[0];
     if (!file) return;
     const text = await file.text();
-    openText(text, formatFromName(file.name), null, file.name);
+    await replaceDocument(text, formatFromName(file.name), null, file.name);
     tree.focus();
   };
   input.click();
@@ -2709,7 +2685,9 @@ function bindGlobal() {
     if ($("saveMenu").classList.contains("open")) return closePops();
     openSaveMenuNear(saveAsBtn);
   });
-  fmtPill.addEventListener("click", () => cycleSampleFormat(openSample)); // no-op unless in sample mode
+  fmtPill.addEventListener("click", async () => {
+    if (inSampleMode() && (await confirmDiscard())) cycleSampleFormat(openSample);
+  });
   themeBtn.addEventListener("click", toggleTheme);
   langBtn.addEventListener("click", (e) => {
     // Toggle: a second click on the language button while its menu is open closes it.
@@ -2773,10 +2751,10 @@ function bindGlobal() {
     $("url-modal").classList.add("hidden");
     tree.focus();
   };
-  $("url-confirm").addEventListener("click", async () => {
+  $("url-confirm").addEventListener("click", () => {
     const url = $<HTMLInputElement>("url-input").value.trim();
     $("url-modal").classList.add("hidden");
-    if (url && (await confirmDropRawEdit())) void openFromUrl(io, openText, url);
+    if (url) void openFromUrl(io, replaceDocument, url);
   });
   $("url-cancel").addEventListener("click", closeUrlModal);
   $("url-browse").addEventListener("click", () => {

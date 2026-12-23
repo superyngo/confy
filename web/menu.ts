@@ -42,7 +42,6 @@ type PredefinedItemKind =
   | "SelectAll"
   | "Undo"
   | "Redo"
-  | "Quit"
   | "Hide"
   | "HideOthers"
   | "ShowAll"
@@ -87,6 +86,7 @@ function currentWebview(): CurrentWebview | null {
 
 interface CurrentWindow {
   setTitle(title: string): Promise<void>;
+  close(): Promise<void>;
 }
 function currentWindow(): CurrentWindow | null {
   const w = window as unknown as {
@@ -248,6 +248,14 @@ async function buildAndSet(): Promise<void> {
   try {
     const { Menu, Submenu, MenuItem, CheckMenuItem, PredefinedMenuItem } = menuNs;
     const mac = isMac();
+    // Custom, not Predefined: the native Quit ends the process at once, with no
+    // chance to ask about unsaved edits. Closing the window goes through
+    // `guardClose` (unsaved.ts), and the app exits with its only window.
+    const quitItem = await MenuItem.new({
+      text: t("web.menu.quit"),
+      accelerator: mac ? "Cmd+Q" : undefined,
+      action: menuAction(() => currentWindow()?.close()),
+    });
     const submenus: MenuElement[] = [];
 
     if (mac) {
@@ -270,7 +278,7 @@ async function buildAndSet(): Promise<void> {
             await PredefinedMenuItem.new({ item: "HideOthers" }),
             await PredefinedMenuItem.new({ item: "ShowAll" }),
             await PredefinedMenuItem.new({ item: "Separator" }),
-            await PredefinedMenuItem.new({ item: "Quit" }),
+            quitItem,
           ],
         }),
       );
@@ -334,7 +342,7 @@ async function buildAndSet(): Promise<void> {
     if (!mac) {
       // No app submenu on Windows — Quit lives at the bottom of File instead.
       fileItems.push(await PredefinedMenuItem.new({ item: "Separator" }));
-      fileItems.push(await PredefinedMenuItem.new({ item: "Quit" }));
+      fileItems.push(quitItem);
     }
     submenus.push(await Submenu.new({ text: t("web.menu.file"), items: fileItems }));
 

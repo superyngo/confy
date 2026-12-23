@@ -431,6 +431,15 @@ button{font-family:inherit;color:inherit;cursor:pointer;border:0;background:none
 }
 .hidden{display:none!important}
 
+/* Confirmation dialog (`askConfirm`): above every sheet. */
+.modal{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--scrim)}
+.modal-box{
+  width:min(420px,92vw);padding:18px 20px;display:flex;flex-direction:column;gap:16px;
+  background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow);
+}
+.modal-box h3{margin:0;font-size:16px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px}
+
 /* ============================================================
    APP-ONLY APPENDIX (not part of the design verbatim block).
    Ports the desktop UI's toolbar / filter-row / Save-Convert dialog /

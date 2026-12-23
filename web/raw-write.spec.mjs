@@ -35,7 +35,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const uiTs = readFileSync(path.join(here, "ui.ts"), "utf8");
 
-const names = ["enterRawWrite", "maybeEnterRawWrite", "applyRawEdit", "doSave", "exitRawWrite", "renderRawOrTree", "applyRawAndExit", "revertRawEdit", "cancelRawEdit", "saveTreeScroll", "offsetAtScrollTop", "restorePaneScroll", "rawEditDirty", "flushRawEdit", "confirmDropRawEdit", "dropRawWrite"];
+const names = ["enterRawWrite", "maybeEnterRawWrite", "applyRawEdit", "doSave", "exitRawWrite", "renderRawOrTree", "applyRawAndExit", "revertRawEdit", "cancelRawEdit", "saveTreeScroll", "offsetAtScrollTop", "restorePaneScroll", "rawEditDirty", "flushRawEdit", "hasUnsavedEdits", "confirmDiscard", "dropRawWrite"];
 const fns = names.map((n) => uiTs.match(new RegExp(`^(?:async )?function ${n}\\([\\s\\S]*?\\n\\}`, "m"))?.[0]);
 fns.forEach((s, i) => check(`${names[i]} extracted verbatim`, !!s));
 
@@ -98,8 +98,9 @@ export ${fns[10]}
 export ${fns[11]}
 ${fns[12]}
 ${fns[13]}
-export ${fns[14]}
+${fns[14]}
 export ${fns[15]}
+export ${fns[16]}
 `;
 
 const built = await esbuild.build({
@@ -351,27 +352,44 @@ check("no route opens the panel around that flush", (uiTs.match(/openSaveConvert
 // ---- 4b. Opening another document from write mode ----
 console.log("\n-- opening another document drops the Raw buffer, asking first --");
 {
-  freshEnv({ serialize: () => "a = 1\n" });
+  freshEnv({ serialize: () => "a = 1\n", isDirty: () => false });
   let asked = 0;
   mod.setEnv({ askConfirm: () => { asked++; return Promise.resolve(confirmAnswer); } });
-  check("not in write mode: no question", (await mod.confirmDropRawEdit()) === true && asked === 0);
+  check("not in write mode: no question", (await mod.confirmDiscard()) === true && asked === 0);
   mod.enterRawWrite("a = 1\n");
-  check("clean buffer: no question", (await mod.confirmDropRawEdit()) === true && asked === 0);
+  check("clean buffer: no question", (await mod.confirmDiscard()) === true && asked === 0);
   els.rawEdit.value = "a = 2\n";
   confirmAnswer = false;
-  check("dirty buffer, declined: stay", (await mod.confirmDropRawEdit()) === false && asked === 1);
+  check("dirty buffer, declined: stay", (await mod.confirmDiscard()) === false && asked === 1);
   check("declining keeps the typed text", els.rawEdit.value === "a = 2\n" && mod.getRawState() === "write");
   confirmAnswer = true;
-  check("dirty buffer, accepted: go on", (await mod.confirmDropRawEdit()) === true && asked === 2);
+  check("dirty buffer, accepted: go on", (await mod.confirmDiscard()) === true && asked === 2);
   mod.dropRawWrite();
   check("the swap leaves write mode and forgets the baseline", mod.getRawState() === "view" && mod.getBaseline() === null);
 }
 const openTextSrc = uiTs.match(/^function openText\([\s\S]*?\n\}/m)?.[0] ?? "";
 check("openText drops write mode, except on a VS Code reload", /if \(!hostInitiated\) dropRawWrite\(\);/.test(openTextSrc));
-for (const fn of ["doNew", "openRecentPath", "doOpen"]) {
-  const body = uiTs.match(new RegExp(`^async function ${fn}\\([\\s\\S]*?\\n\\}`, "m"))?.[0] ?? "";
-  check(`${fn} asks before opening`, /if \(!\(await confirmDropRawEdit\(\)\)\) return;/.test(body));
+{
+  // The same question covers the document's own unsaved edits.
+  let asked = 0, dirty = true;
+  freshEnv({ serialize: () => "a = 1\n", isDirty: () => dirty });
+  mod.setEnv({ askConfirm: () => { asked++; return Promise.resolve(false); } });
+  check("unsaved document edits, declined: stay", (await mod.confirmDiscard()) === false && asked === 1);
+  dirty = false;
+  check("saved document: no question", (await mod.confirmDiscard()) === true && asked === 1);
 }
+// Every way to open another document goes through the question. The direct
+// `openText` calls left are the startup file, the VS Code host's own reloads,
+// Convert's `adoptFile`, and the sample opener, whose callers ask themselves.
+for (const [file, allowed] of [["ui.ts", 6], ["touch/app.ts", 3]]) {
+  const src = readFileSync(path.join(here, file), "utf8");
+  const direct = src.match(/(?<!function )\bopenText\(/g) ?? [];
+  check(`${file}: no new way around the discard question`, direct.length === allowed, `found ${direct.length}`);
+  check(`${file}: replaceDocument asks first`, /async function replaceDocument\([^)]*\)[^{]*\{\s*if \(!\(await confirmDiscard\(\)\)\) return false;/.test(src));
+  check(`${file}: the sample pill asks first`, /if \(inSampleMode\(\)[\s\S]{0,60}confirmDiscard\(\)/.test(src));
+  check(`${file}: closing the page asks`, src.includes("guardClose(hasUnsavedEdits, confirmDiscard);"));
+}
+check("doNew asks before loading the sample", /async function doNew\([\s\S]{0,80}if \(!\(await confirmDiscard\(\)\)\) return;/.test(uiTs));
 
 // ---- 5. R7: Escape confirm-gates on dirtiness ----
 console.log("\n-- exitRawWrite(): R7 confirm gated on dirtiness --");

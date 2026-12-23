@@ -69,6 +69,7 @@ import { IC, esc, treeHTML } from "./render.js";
 import { fabHTML, syncFab } from "../fab.js";
 import { parentOf, pathEq } from "../path-utils.js";
 import { documentEdgeLine, slotLineIndentPx } from "../slot-line.js";
+import { askConfirm, guardClose } from "../unsaved.js";
 import { resolveClick, resetAnchor, type Mods } from "../select.js";
 import { panelHTML, wirePanel, schemaHintText } from "../panel.js";
 import { bindPromptClicks, promptButtonsHTML, promptTitle } from "../prompt.js";
@@ -333,6 +334,10 @@ function appHTML(): string {
     // Confirmation-prompt sheet (`Mode::Prompt` y/n → buttons) — rendered per
     // snapshot by `renderPromptSheet`.
     '<div class="sheet prompt-sheet"></div>' +
+    // `askConfirm` in web/unsaved.ts; same ids as index.html.
+    '<div id="confirm-modal" class="modal hidden"><div class="modal-box"><h3 id="confirmMsg"></h3>' +
+    '<div class="modal-actions"><button id="confirmCancel" class="tbtn" data-i18n="web.common.cancel">Cancel</button>' +
+    '<button id="confirmOk" class="tbtn primary"></button></div></div></div>' +
     "</div>"
   );
 }
@@ -1209,7 +1214,7 @@ function openOpenSheet() {
   const go = () => {
     const url = inp.value.trim();
     closeSheets();
-    if (url) void openFromUrl(io, openText, url);
+    if (url) void openFromUrl(io, replaceDocument, url);
   };
   sheets.url.querySelector<HTMLElement>(".browse-local")!.onclick = () => {
     closeSheets();
@@ -1818,6 +1823,22 @@ function openText(
   rawState = "off";
   render();
 }
+
+// Edits that are not in the file yet.
+function hasUnsavedEdits(): boolean {
+  return !!session?.isDirty();
+}
+// Ask before unsaved edits are dropped. Resolves false when the user stays.
+async function confirmDiscard(): Promise<boolean> {
+  return !hasUnsavedEdits() || askConfirm(t("web.unsaved.confirm"), t("web.common.discard"));
+}
+// Open another document in place of this one, asking first — mirrors ui.ts.
+async function replaceDocument(...args: Parameters<typeof openText>): Promise<boolean> {
+  if (!(await confirmDiscard())) return false;
+  openText(...args);
+  return true;
+}
+
 // A file the OS opened us with (mobile file-association "Open with"), cold
 // or warm — read via the same path `openTauriPath`'s Open Recent flow uses;
 // the granted `content://`/`file://` URI reads no differently than an
@@ -1834,14 +1855,16 @@ async function openOpenedUrl(url: string): Promise<void> {
     io.err(t("web.menu.recentGone"));
     return;
   }
-  openText(opened.text, formatFromName(opened.name), opened.handle, opened.name);
+  // Declined: the same file may be opened again later.
+  if (!(await replaceDocument(opened.text, formatFromName(opened.name), opened.handle, opened.name)))
+    openedUrlsHandled.delete(url);
 }
 
 async function doOpen() {
   if (FS_AVAILABLE) {
     const opened = await pickOpenFile();
     if (!opened) return;
-    openText(opened.text, formatFromName(opened.name), opened.handle, opened.name);
+    await replaceDocument(opened.text, formatFromName(opened.name), opened.handle, opened.name);
     return;
   }
   const input = document.getElementById("fileInput") as HTMLInputElement;
@@ -1850,7 +1873,7 @@ async function doOpen() {
     const file = input.files?.[0];
     if (!file) return;
     const text = await file.text();
-    openText(text, formatFromName(file.name), null, file.name);
+    await replaceDocument(text, formatFromName(file.name), null, file.name);
   };
   input.click();
 }
@@ -2095,7 +2118,10 @@ function installShellHandlers() {
           send({ SetHostNotice: { key: "core.clipboard.action-locked", args: [], source: "host-web" } });
           return;
         }
-        cycleSampleFormat(openSample); // no-op unless in sample mode
+        if (inSampleMode())
+          void confirmDiscard().then((ok) => {
+            if (ok) cycleSampleFormat(openSample);
+          });
         break;
       case "save":
         if ((snap?.clipboard_count ?? 0) > 0) {
@@ -2342,6 +2368,7 @@ async function main() {
   installTreeGestures();
   installShellHandlers();
   document.body.addEventListener("keydown", onKey);
+  guardClose(hasUnsavedEdits, confirmDiscard);
   installSplitter();
   wireConvertDialog(convRefs(), {
     send,

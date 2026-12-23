@@ -8,7 +8,7 @@
 // exact flags, read out of VS Code 1.135's own bundle). A native confirm
 // therefore reads as "the user said no" forever in that host: Raw write mode's
 // Escape and Tree/Raw toggle both became silent no-ops that way. The in-page
-// `#confirm-modal` (`askConfirm` in ui.ts) is the one path all three hosts
+// `#confirm-modal` (`askConfirm` in unsaved.ts) is the one path all three hosts
 // share; this spec keeps the native call from creeping back.
 import path from "node:path";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -56,11 +56,13 @@ for (const f of files) {
 
 // The replacement must actually exist, or the rule above is vacuous.
 const uiTs = readFileSync(path.join(here, "ui.ts"), "utf8");
-check("ui.ts defines the in-page askConfirm dialog", /function askConfirm\(/.test(uiTs));
+check("unsaved.ts defines the in-page askConfirm dialog", /function askConfirm\(/.test(readFileSync(path.join(here, "unsaved.ts"), "utf8")));
 check("exitRawWrite awaits it instead of a native confirm", /await askConfirm\(/.test(uiTs));
+const touchTs = readFileSync(path.join(here, "touch/app.ts"), "utf8");
 const html = readFileSync(path.join(here, "index.html"), "utf8");
 for (const id of ["confirm-modal", "confirmMsg", "confirmOk", "confirmCancel"]) {
   check(`index.html carries #${id}`, html.includes(`id="${id}"`));
+  check(`touch/app.ts carries #${id}`, touchTs.includes(`id="${id}"`));
 }
 
 console.log(failures === 0 ? "\nALL NO-NATIVE-MODAL CHECKS PASSED" : `\n${failures} FAILURE(S)`);

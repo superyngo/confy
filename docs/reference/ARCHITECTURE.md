@@ -286,6 +286,7 @@ web/                       TypeScript integration + **web-native** UI (see WEBUI
                  inventory, fold breakpoints, and per-host trimming are in **CHROME.md**
   host-io.ts     host-side I/O + theme flows shared by the two orchestrators (open/save/
                  open-from-URL/theme), so `ui.ts` and `touch/app.ts` don't fork them
+  unsaved.ts     the in-page confirmation (`askConfirm`) and the close/reload guard
   key-intent.ts  pure "which Intent does this (mode, key) pair mean" resolution — the single
                  keymap source both orchestrators dispatch through (KEYMAP.md is its SSOT doc)
   mode.ts        shared `modeTag()` helper over the `ModeView` union

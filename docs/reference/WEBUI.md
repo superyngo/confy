@@ -530,6 +530,12 @@ shapes round-trip). Key types:
   always visible. Convert output routes through Save-As when
   available, else download. The capability is detected once at boot and isolated
   behind `web/fs.ts`; no editor logic depends on it.
+- **Unsaved edits.** Everything that opens another document (Open, Open Recent, Open from URL,
+  "Open with", New, the sample format pill) goes through `replaceDocument` / `confirmDiscard`,
+  which ask first when the document or the Raw pane holds edits that are not in the file. The
+  question comes after the picker or download, so it also covers edits made meanwhile. Closing or
+  reloading the page asks through `beforeunload` (`guardClose` in `web/unsaved.ts`; iOS browsers
+  never show it, and the browser words the question). VS Code owns this in its own host.
 - **`?url=` deep-link.** Appending `?url=<encoded-url>` to the page URL opens that
   remote config at boot (priority: Tauri startup file → `?url=` → built-in sample).
   `fetchUrlFile` in `web/fs.ts` fetches the URL, derives a display name from the last
