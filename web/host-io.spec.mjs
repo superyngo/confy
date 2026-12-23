@@ -169,6 +169,21 @@ console.log("\n-- doSaveAsCopy() --");
   delete globalThis.window;
 }
 
+{
+  // The written text's format is known; the picked name may say nothing (`.conf`)
+  // or lie. Adoption must parse it as what was written.
+  for (const [run, label] of [
+    [(io) => doQuickSave(io), "doQuickSave"],
+    [(io) => doSaveAsCopy(io, "foo.json"), "doSaveAsCopy"],
+    [(io) => doConvertWrite(io, "foo.conf.json", '{"key":1}'), "doConvertWrite"],
+  ]) {
+    globalThis.window = { showSaveFilePicker: async () => fakeHandle("foo.conf") };
+    const io = fakeIo({ getSnap: () => ({ doc_format: "Json" }) });
+    await run(io);
+    check(`${label}: adopts the written format, not the name's`, io.calls.adoptFile[0]?.format === "json", JSON.stringify(io.calls.adoptFile));
+    delete globalThis.window;
+  }
+}
 // ---- doConvertWrite ----
 console.log("\n-- doConvertWrite() --");
 {

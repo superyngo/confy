@@ -6,6 +6,7 @@
 // callbacks (`fileStem`, `doSaveAsCopy`); this module never reaches for the DOM
 // by id or touches `window`.
 import type { ConvertView, DocFormat, Intent, SessionSnapshot } from "./types.js";
+import { ensureExt } from "./host-io.js";
 import { escapeHtml } from "./render.js";
 import { t, tArgs } from "./i18n.js";
 
@@ -100,6 +101,10 @@ export function runSaveConvert(
   if (typeof m !== "object" || !("Convert" in m)) return;
   const cv = m.Convert;
   if (cv.target === snap.doc_format) return void doSaveAsCopy(cv.path);
+  // Core hands the path back with the converted text and the host reads the
+  // format off it, so `foo.conf` must become `foo.conf.json` first.
+  const path = ensureExt(cv.path, extForTag(cv.target));
+  if (path !== cv.path) send({ SetConvertPath: path });
   send(cv.step === "Confirm" ? "ConvertConfirm" : "ConvertRun");
 }
 

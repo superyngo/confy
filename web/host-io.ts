@@ -87,6 +87,13 @@ function targetTagFor(path: string): string {
   return fmt === "json" ? "Json" : fmt === "yaml" ? "Yaml" : "Toml";
 }
 
+// The format a `DocFormat` tag was written in. A just-saved file is adopted as
+// this, never by its name: the picker lets the user type `foo.conf`, and a
+// name-based guess would fail to parse and leave the old document open.
+function writtenFormat(tag: string): ConfigFormat {
+  return tag.toLowerCase() as ConfigFormat;
+}
+
 // The open file's stem (no directory, no extension) — the suggested output name.
 export function fileStem(io: HostIo): string {
   const base = (io.getFileName() ?? "config").split("/").pop()!;
@@ -98,7 +105,7 @@ export function fileStem(io: HostIo): string {
 // `.`). A name already spelled with a *synonym* of that extension — `.jsonc`
 // for `.json`, `.yml` for `.yaml`, both the same `DocFormat` — is left alone:
 // appending would stack a second extension (the reported `x.jsonc.json`).
-function ensureExt(name: string, ext: string): string {
+export function ensureExt(name: string, ext: string): string {
   const lower = name.toLowerCase();
   return /\.(toml|jsonc?|ya?ml)$/.test(lower) && formatFromName(lower) === formatFromName(ext)
     ? name
@@ -192,7 +199,7 @@ export async function doQuickSave(io: HostIo): Promise<void> {
       if (!picked) return; // cancelled (Tauri: null)
       await writeFile(picked, text);
       const name = await deriveName(picked, suggested);
-      io.adoptFile(text, formatFromName(name), picked, name);
+      io.adoptFile(text, writtenFormat(fmt), picked, name);
       io.afterSaveAs?.(picked, name);
       io.send("Save");
       io.ok("Saved");
@@ -241,7 +248,7 @@ export async function doSaveAsCopy(io: HostIo, path: string): Promise<void> {
       if (!handle) return; // cancelled (Tauri: null)
       await writeFile(handle, text);
       const name = await deriveName(handle, baseName);
-      io.adoptFile(text, formatFromName(name), handle, name);
+      io.adoptFile(text, writtenFormat(fmt), handle, name);
       io.afterSaveAs?.(handle, name);
       io.ok(`Saved copy → ${name}`);
     } catch (e) {
@@ -277,7 +284,7 @@ export async function doConvertWrite(
       if (!handle) return; // cancelled (Tauri: null)
       await writeFile(handle, text);
       const name = await deriveName(handle, baseName);
-      io.adoptFile(text, formatFromName(name), handle, name);
+      io.adoptFile(text, writtenFormat(target), handle, name);
       io.afterSaveAs?.(handle, name);
       io.ok(`Converted → ${name}`);
     } catch (e) {

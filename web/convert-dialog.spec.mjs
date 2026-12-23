@@ -29,7 +29,7 @@ const result = await esbuild.build({
   target: "es2022",
 });
 const modUrl = "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64");
-const { extForTag, renderConvertDialog } = await import(modUrl);
+const { extForTag, renderConvertDialog, runSaveConvert } = await import(modUrl);
 
 // ---- extForTag: the "Jsonc" pseudo-tag maps to .jsonc, not double-mapped ----
 console.log("-- extForTag() --");
@@ -94,6 +94,23 @@ console.log("\n-- renderConvertDialog(): re-render preserves JSONC pick --");
     refs.fmt.value === "Jsonc",
     refs.fmt.value,
   );
+}
+
+// ---- runSaveConvert: the path carries the target format ----
+console.log("\n-- runSaveConvert(): output extension --");
+{
+  // Core echoes the typed path back with the converted text, so the path must
+  // already carry the target's extension.
+  const run = (path, target) => {
+    const sent = [];
+    runSaveConvert(
+      { doc_format: "Toml", mode: { Convert: { target, path, step: "Path", warnings: [], options: [] } } },
+      { send: (i) => sent.push(i), doSaveAsCopy: () => {} },
+    );
+    return JSON.stringify(sent);
+  };
+  check("convert to an unknown extension appends the target's", run("foo.conf", "Json") === '[{"SetConvertPath":"foo.conf.json"},"ConvertRun"]', run("foo.conf", "Json"));
+  check("convert keeps a matching extension", run("x.jsonc", "Json") === '["ConvertRun"]', run("x.jsonc", "Json"));
 }
 
 console.log(failures === 0 ? "\nALL CONVERT-DIALOG CHECKS PASSED" : `\n${failures} FAILURES`);
