@@ -2743,12 +2743,13 @@ fn move_aot_entry_into_another_group_preserves_nested_section() {
     );
 
     // `physical` must survive as a real nested table (`[T/S]`, `Format::Scope`)
-    // — TOML attaches `[items.physical]` to the most recent `[[items]]` entry,
-    // so semantically it is `items[1].physical` (the projector addresses it as
-    // a group-level keyed child, the same shape as the source document's
-    // `[fruit.physical]`). It must NOT be flattened to a dotted
+    // of the moved entry. It must NOT be flattened to a dotted
     // `items[1].physical.color` key (the ADR 0004 §3 bug).
-    let physical = vec![Seg::Key("items".into()), Seg::Key("physical".into())];
+    let physical = vec![
+        Seg::Key("items".into()),
+        Seg::Index(1),
+        Seg::Key("physical".into()),
+    ];
     let node = s
         .tree
         .node_at(&physical)

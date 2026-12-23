@@ -138,12 +138,23 @@ impl Gen {
 
     fn toml(&mut self) {
         self.toml_entries();
-        for i in 0..self.rng.below(5) {
-            let header = match self.rng.below(4) {
+        // Whether there is a `[[g]]` yet, and a `[[g.h]]` in the latest one.
+        let (mut in_g, mut in_h) = (false, false);
+        for i in 0..self.rng.below(7) {
+            let header = match self.rng.below(8) {
                 0 => format!("[s{i}]"),
                 1 => format!("[p.s{i}]"),
                 2 => format!("[p.t{i}]\nx = {}\n[p.t{i}.sub]", self.id()),
-                _ => "[[g]]".to_string(),
+                4 if in_g => format!("[g.t{i}]"),
+                5 if in_g => {
+                    in_h = true;
+                    "[[g.h]]".to_string()
+                }
+                6 if in_h => format!("[g.h.u{i}.v]"),
+                _ => {
+                    (in_g, in_h) = (true, false);
+                    "[[g]]".to_string()
+                }
             };
             self.out.push_str(&header);
             self.out.push('\n');

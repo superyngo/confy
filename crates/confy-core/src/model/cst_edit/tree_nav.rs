@@ -108,9 +108,9 @@ pub(crate) fn resolve_insert_at(
     // consuming the following newline so the insert starts on a fresh line.
     let header_pos = idx
         .iter()
-        .find(|(p, t)| p == &target.parent && matches!(t, Target::Header(_)))
-        .and_then(|(_, t)| match t {
-            Target::Header(n) => Some(n.index()),
+        .filter(|(p, _)| p == &target.parent)
+        .find_map(|(_, t)| match t {
+            Target::Header(n) | Target::AotEntry(n) => Some(n.index()),
             _ => None,
         });
     // A synthetic `[T/D]` dotted table has no header — anchor on its children

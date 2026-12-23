@@ -190,7 +190,8 @@ crates/confy-core/tests/  21 integration suites + fixtures/. The gates named in 
                           `$EDITOR` flow, + dispatch() tests). Round-trip/byte-fidelity:
                           roundtrip.rs (incl. the multiline-array layout rules),
                           roundtrip_json.rs, roundtrip_yaml.rs, roundtrip_proptest.rs,
-                          yaml_scratch.rs, yaml_values.rs (what a value reads as, and what is
+                          yaml_scratch.rs, toml_groups.rs (sub-tables of `[[…]]`
+                          entries), yaml_values.rs (what a value reads as, and what is
                           refused), yaml_rows.rs (exact text after a YAML row edit),
                           edit_locality.rs (random edits touch only their own row, all
                           formats), key_repr.rs, hostile_input.rs (nesting cap),

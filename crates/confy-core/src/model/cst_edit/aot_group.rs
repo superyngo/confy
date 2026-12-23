@@ -2,7 +2,9 @@
 //! out of `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
 use super::move_paste::rewrite_last_key;
-use super::replace_delete::{path_key_display, section_end_strict};
+use super::replace_delete::{
+    key_path, path_key_display, section_end_strict_from, table_member_spans, MemberSpan,
+};
 use super::tree_nav::{element_root_index, fragment_key_segs};
 use crate::model::cst_project::{header_path, CstIndex};
 use crate::model::document::{MutateError, OnCollision};
@@ -11,32 +13,23 @@ use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 
 /// The contiguous root-child span `[start, end)` covering every `[[x]]` entry of
-/// the AoT group at `path`. `None` if the group's entries are interleaved with
-/// other sections (so a single splice would touch foreign content) — the
-/// whole-group serialize/replace then bails rather than corrupt.
-pub(crate) fn aot_group_span(tree: &SyntaxNode, path: &[Seg]) -> Option<(usize, usize)> {
-    let mut starts: Vec<usize> = tree
-        .children_with_tokens()
-        .enumerate()
-        .filter_map(|(k, e)| match e {
-            NodeOrToken::Node(n)
-                if n.kind() == SyntaxKind::TABLE_ARRAY_HEADER && header_path(&n) == path =>
-            {
-                Some(k)
-            }
-            _ => None,
-        })
-        .collect();
-    starts.sort_unstable();
-    let first = *starts.first()?;
-    // Contiguity: each entry's strict end must be exactly the next entry's start.
-    for w in starts.windows(2) {
-        if section_end_strict(tree, w[0]) != w[1] {
-            return None;
-        }
+/// the AoT group at `path` with its sub-sections. `None` if they are interleaved
+/// with other sections (so a single splice would touch foreign content).
+pub(crate) fn aot_group_span(idx: &CstIndex, path: &[Seg]) -> Option<(usize, usize)> {
+    contiguous_span(&table_member_spans(idx, path))
+}
+
+/// The root-child span that `spans` cover without a gap, if they do.
+pub(crate) fn contiguous_span(spans: &[MemberSpan]) -> Option<(usize, usize)> {
+    let end = |s: &MemberSpan| match s {
+        MemberSpan::Section(h) => Some(section_end_strict_from(h)),
+        MemberSpan::Entry(_) => None,
+    };
+    let gap = |w: &[MemberSpan]| end(&w[0]) != Some(w[1].start());
+    if spans.windows(2).any(gap) {
+        return None;
     }
-    let end = section_end_strict(tree, *starts.last()?);
-    Some((first, end))
+    Some((spans.first()?.start(), end(spans.last()?)?))
 }
 
 /// Insert keyed entries into an `[A/T]` group as a **new `[[…]]` entry** at child
@@ -105,15 +98,11 @@ pub(crate) fn aot_group_insert(
         .find_map(|c| element_root_index(idx, c))
     {
         Some(i) => i,
-        None => {
-            let last_header = group
-                .children
-                .iter()
-                .filter_map(|c| element_root_index(idx, c))
-                .max()
-                .ok_or(MutateError::Unsupported)?;
-            section_end_strict(tree, last_header)
-        }
+        // Past everything the last entry owns, which can be sections further down.
+        None => match table_member_spans(idx, group_path).last() {
+            Some(MemberSpan::Section(h)) => section_end_strict_from(h),
+            _ => return Err(MutateError::Unsupported),
+        },
     };
 
     let body = frag.to_string();
@@ -189,28 +178,29 @@ enum EntryEvent {
 
 fn walk_aot_entry_body(
     tree: &SyntaxNode,
-    header: &SyntaxNode,
+    idx: &CstIndex,
+    entry_path: &[Seg],
 ) -> Result<Vec<EntryEvent>, MutateError> {
-    let group_path = header_path(header);
-    let i = header.index();
-    let end = aot_entry_end_from(header, &group_path);
+    let group_keys = key_path(entry_path).len();
     let els: Vec<_> = tree.children_with_tokens().collect();
     let mut events = Vec::new();
-    for el in &els[i + 1..end] {
-        if let NodeOrToken::Token(t) = el {
-            if t.kind() == SyntaxKind::COMMENT {
-                events.push(EntryEvent::Comment(t.text().trim_end().to_string()));
+    for (nth, span) in table_member_spans(idx, entry_path).iter().enumerate() {
+        let MemberSpan::Section(header) = span else {
+            continue;
+        };
+        if nth > 0 {
+            if idx_target_is_aot(header) {
+                return Err(MutateError::Unsupported);
             }
+            let below = header_path(header)[group_keys..].to_vec();
+            events.push(EntryEvent::Header(below));
         }
-        if let NodeOrToken::Node(n) = el {
-            match n.kind() {
-                SyntaxKind::TABLE_ARRAY_HEADER => return Err(MutateError::Unsupported),
-                SyntaxKind::TABLE_HEADER => {
-                    events.push(EntryEvent::Header(
-                        header_path(n)[group_path.len()..].to_vec(),
-                    ));
+        for el in &els[header.index() + 1..section_end_strict_from(header)] {
+            match el {
+                NodeOrToken::Token(t) if t.kind() == SyntaxKind::COMMENT => {
+                    events.push(EntryEvent::Comment(t.text().trim_end().to_string()));
                 }
-                SyntaxKind::ENTRY => {
+                NodeOrToken::Node(n) if n.kind() == SyntaxKind::ENTRY => {
                     events.push(EntryEvent::Entry(n.to_string().trim().to_string()));
                 }
                 _ => {}
@@ -220,7 +210,7 @@ fn walk_aot_entry_body(
     Ok(events)
 }
 
-/// The member fragments of the `[[…]]` AoT entry backed by `header` — an `[A/T]`
+/// The member fragments of the `[[…]]` AoT entry at `entry_path` — an `[A/T]`
 /// group is equivalent to an array of inline tables, so moving/copying an entry
 /// out of its array **splits it into member nodes**: the body `ENTRY` lines
 /// verbatim (one fragment each), and every sub-section flattened to dotted
@@ -230,11 +220,12 @@ fn walk_aot_entry_body(
 /// which has no dotted form.
 pub(crate) fn aot_entry_member_fragments(
     tree: &SyntaxNode,
-    header: &SyntaxNode,
+    idx: &CstIndex,
+    entry_path: &[Seg],
 ) -> Result<Vec<String>, MutateError> {
     let mut prefix = String::new();
     let mut frags = Vec::new();
-    for ev in walk_aot_entry_body(tree, header)? {
+    for ev in walk_aot_entry_body(tree, idx, entry_path)? {
         match ev {
             EntryEvent::Header(rel) => prefix = path_key_display(&rel),
             EntryEvent::Entry(text) => frags.push(if prefix.is_empty() {
@@ -248,7 +239,7 @@ pub(crate) fn aot_entry_member_fragments(
     Ok(frags)
 }
 
-/// The full body of the `[[…]]` AoT entry backed by `header`, preserving
+/// The full body of the `[[…]]` AoT entry at `entry_path`, preserving
 /// nested `[table]` sub-sections as *relative* headers (`[physical]`,
 /// stripped of the entry's own group-path ancestor) instead of flattening
 /// them to dotted keys — used when the destination is itself an `[A/T]`
@@ -259,10 +250,11 @@ pub(crate) fn aot_entry_member_fragments(
 /// same as `aot_entry_member_fragments` (it has no dotted/atomic form either).
 pub(crate) fn aot_entry_section_body(
     tree: &SyntaxNode,
-    header: &SyntaxNode,
+    idx: &CstIndex,
+    entry_path: &[Seg],
 ) -> Result<String, MutateError> {
     let mut body = String::new();
-    for ev in walk_aot_entry_body(tree, header)? {
+    for ev in walk_aot_entry_body(tree, idx, entry_path)? {
         match ev {
             EntryEvent::Header(rel) => body.push_str(&format!("[{}]\n", path_key_display(&rel))),
             EntryEvent::Entry(text) | EntryEvent::Comment(text) => {

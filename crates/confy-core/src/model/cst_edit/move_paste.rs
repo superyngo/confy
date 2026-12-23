@@ -12,7 +12,8 @@ use super::joinable_entry;
 use super::rename::{is_key_seg, key_seg_token};
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
-    delete_many, insert_comment, path_key_display, section_text, table_fragment, table_member_spans,
+    delete_many, insert_comment, key_path, path_key_display, section_end_strict_from, section_text,
+    table_fragment, table_member_spans,
 };
 use super::tree_nav::{
     extend_over_newline, fragment_key_segs, inline_raw_member_index, node_at, resolve_insert_at,
@@ -346,8 +347,7 @@ fn insert_with(
                 && c.format != Format::Dotted
         })
         .unwrap_or(parent.children.len());
-    let parent_is_table =
-        matches!(parent.kind, NodeKind::Table) && matches!(target.parent.last(), Some(Seg::Key(_)));
+    let parent_is_table = matches!(parent.kind, NodeKind::Table);
     let eff_index = if parent_is_table && !has_header {
         target.index.min(split)
     } else if parent_is_table && has_header {
@@ -368,16 +368,16 @@ fn insert_with(
     // instead of colliding — only an identical full key clashes. A header fragment
     // bound for a sub-scope was already re-prefixed with the destination path
     // (`prefix_section_headers`), so its key segments are absolute from the root —
-    // prepending `target.parent` again would check a phantom `b.b.a` path and let a
+    // counting the parent's keys again would check a phantom `b.b.a` path and let a
     // duplicate `[b.a]` through.
-    let header_is_absolute = has_header && !target.parent.is_empty();
+    let parent_keys = if has_header {
+        key_path(&target.parent).len()
+    } else {
+        0
+    };
     let full_path = |segs: &[String]| -> Vec<Seg> {
-        let mut p = if header_is_absolute {
-            Vec::new()
-        } else {
-            target.parent.clone()
-        };
-        p.extend(segs.iter().cloned().map(Seg::Key));
+        let mut p = target.parent.clone();
+        p.extend(segs[parent_keys..].iter().cloned().map(Seg::Key));
         p
     };
     if node_at(&proj.root, &full_path(&frag_segs)).is_some() {
@@ -448,7 +448,7 @@ fn insert_with(
             .ok_or(MutateError::Unsupported)?;
         extend_over_newline(tree, last.index() + 1)
     } else {
-        resolve_insert_at(
+        let at = resolve_insert_at(
             tree,
             &proj.root,
             &idx,
@@ -456,7 +456,15 @@ fn insert_with(
                 parent: target.parent.clone(),
                 index: eff_index,
             },
-        )?
+        )?;
+        match own_header(&idx, &target.parent) {
+            // Another table can come before the parent's first sub-table, and a
+            // key put there would be that table's.
+            Some(header) if !has_header && at > section_end_strict_from(&header) => {
+                own_section_end(tree, &header)
+            }
+            _ => at,
+        }
     };
     // Release the index before the splice — see this function's doc comment.
     drop(idx);
@@ -466,6 +474,26 @@ fn insert_with(
     }
     tree.splice_children(at..at, els);
     Ok(())
+}
+
+/// The header that opens the section of the table or `[[…]]` entry at `path`.
+fn own_header(idx: &CstIndex, path: &[Seg]) -> Option<SyntaxNode> {
+    idx.iter()
+        .filter(|(p, _)| p == path)
+        .find_map(|(_, t)| match t {
+            Target::Header(h) | Target::AotEntry(h) => Some(h.clone()),
+            _ => None,
+        })
+}
+
+/// The ROOT-child index past the last key of the section `header` opens.
+fn own_section_end(tree: &SyntaxNode, header: &SyntaxNode) -> usize {
+    let last = header
+        .siblings(taplo::rowan::Direction::Next)
+        .take_while(|n| n == header || n.kind() == SyntaxKind::ENTRY)
+        .last()
+        .map_or(header.index(), |n| n.index());
+    extend_over_newline(tree, last + 1)
 }
 
 /// The synthesized key for a bare element pasted into a table (`key+`, D1).
@@ -1185,13 +1213,13 @@ pub(crate) fn move_nodes(
             // (`aot_entry_section_body`) rather than flattening them, and the
             // composite branch below re-qualifies each header against the
             // destination before splicing it in as a new entry.
-            Target::AotEntry(h) => {
+            Target::AotEntry(_) => {
                 if dest_is_aot {
                     aot_composite_idxs.insert(frags.len());
-                    frags.push((aot_entry_section_body(syntax, &h)?, None));
+                    frags.push((aot_entry_section_body(syntax, &idx, p)?, None));
                 } else {
                     frags.extend(
-                        aot_entry_member_fragments(syntax, &h)?
+                        aot_entry_member_fragments(syntax, &idx, p)?
                             .into_iter()
                             .map(|f| (f, None)),
                     );

@@ -164,6 +164,14 @@ value, not the table, so its interior is never pulled out as a stray top-level l
 (`[x.a]` with no `[x]`) still project as a real nested `Scope` branch.
 _Avoid_: —
 
+**Sub-section of an `[A/T]` entry**:
+A `[fruit.physical]` or `[[fruit.variety]]` header belongs to the latest `[[fruit]]` entry above it,
+wherever it is in the file, so its Node path goes through that entry: `fruit[0].physical`. The header
+itself names no index (`cst_project::header_path` is the spelling, the index holds the path). A
+delete, copy, remark, replace or move of an entry or a group takes every section it owns
+(`table_member_spans`).
+_Avoid_: —
+
 **Mixed table**:
 A table defined by dotted members *and* header sub-sections (the TOML-spec `fruit.apple`
 pattern: `apple.color = …` under `[fruit]`, plus `[fruit.apple.texture]`). The spec forbids

@@ -127,10 +127,10 @@ pub(crate) fn walk(syntax: &SyntaxNode, filename: &str) -> (NodeTree, CstIndex) 
                     project_entry_into(&mut root, &current, &n, &mut idx, fresh_section);
                 }
                 SyntaxKind::TABLE_HEADER => {
-                    let path = header_path(&n);
-                    let signs = header_key_signs(&n);
-                    let literals = header_key_literals(&n);
-                    let key_ranges = header_key_ranges(&n);
+                    let path = resolve_header_path(&root, header_path(&n));
+                    let signs = align(header_key_signs(&n), &path, KeySign::None);
+                    let literals = align(header_key_literals(&n), &path, String::new());
+                    let key_ranges = align(header_key_ranges(&n), &path, 0..0);
                     let parent = path[..path.len().saturating_sub(1)].to_vec();
                     // Blocks separated from this header by a blank line trail the
                     // PRECEDING scope (`current`); a block hugging the header (no
@@ -153,10 +153,10 @@ pub(crate) fn walk(syntax: &SyntaxNode, filename: &str) -> (NodeTree, CstIndex) 
                     current = path;
                 }
                 SyntaxKind::TABLE_ARRAY_HEADER => {
-                    let path = header_path(&n);
-                    let signs = header_key_signs(&n);
-                    let literals = header_key_literals(&n);
-                    let key_ranges = header_key_ranges(&n);
+                    let path = resolve_header_path(&root, header_path(&n));
+                    let signs = align(header_key_signs(&n), &path, KeySign::None);
+                    let literals = align(header_key_literals(&n), &path, String::new());
+                    let key_ranges = align(header_key_ranges(&n), &path, 0..0);
                     let parent = path[..path.len().saturating_sub(1)].to_vec();
                     let aot_key = match path.last() {
                         Some(Seg::Key(k)) => k.clone(),
@@ -374,7 +374,40 @@ fn ensure_table_path(
     fresh
 }
 
+/// Where a header named `keys` puts its section: a key that names an array of
+/// tables stands for the array's latest entry, so `[fruit.physical]` belongs to
+/// the `[[fruit]]` above it.
+fn resolve_header_path(root: &Node, keys: Vec<Seg>) -> Vec<Seg> {
+    let mut path: Vec<Seg> = Vec::with_capacity(keys.len());
+    let last = keys.len().saturating_sub(1);
+    for (i, key) in keys.into_iter().enumerate() {
+        path.push(key);
+        let latest = node_at(root, &path)
+            .filter(|n| i < last && matches!(n.kind, NodeKind::ArrayOfTables))
+            .and_then(|group| {
+                let is_entry = |c: &Node| !matches!(c.kind, NodeKind::Comment(_));
+                group.children.iter().rposition(is_entry)
+            });
+        path.extend(latest.map(Seg::Index));
+    }
+    path
+}
+
+/// `per_key` (one item per key of a header) lined up with `path`, which also has
+/// the array indexes; those get `filler`.
+fn align<T: Clone>(per_key: Vec<T>, path: &[Seg], filler: T) -> Vec<T> {
+    let mut items = per_key.into_iter();
+    path.iter()
+        .filter_map(|seg| match seg {
+            Seg::Key(_) => items.next(),
+            Seg::Index(_) => Some(filler.clone()),
+        })
+        .collect()
+}
+
 /// The absolute key path named by a `TABLE_HEADER` / `TABLE_ARRAY_HEADER`'s `KEY`.
+/// As written: it does not say which entry of an array of tables it is in, so it
+/// is not the path of the node (that is in the index).
 pub(crate) fn header_path(header: &SyntaxNode) -> Vec<Seg> {
     header
         .children()

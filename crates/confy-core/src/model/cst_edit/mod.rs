@@ -29,7 +29,7 @@ mod tree_nav;
 use crate::model::cst_project::{walk, Target};
 use crate::model::document::{MutateError, Mutation};
 use crate::model::node::{NodeKind, Seg};
-use aot_group::{aot_entry_member_fragments, aot_group_span};
+use aot_group::aot_entry_member_fragments;
 use convert::convert_kind;
 use dotted_table::{
     dotted_ancestor_prefix_len, inline_ancestor_len, inline_member_entries, strip_key_prefix,
@@ -44,7 +44,6 @@ use replace_delete::{
     delete_many, edit_comment, extent_end_offset, insert_comment, remark, reparse_document,
     replace_value, section_text, set_trailing_comment, table_fragment,
 };
-use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 use tree_nav::node_at;
 
@@ -251,38 +250,30 @@ pub(crate) fn serialize_fragment_impl(syntax: &SyntaxNode, path: &[Seg], relativ
                 format!("{s}\n")
             }
         }
-        // A table / AoT entry: the section's source text (header + its lines).
+        // A table: the section's source text (header + its lines).
         Target::Header(h) => section_text(syntax, path, h.index(), false),
         // Relative (clipboard) capture splits the entry into its member
         // fragments (sub-sections flattened to dotted entries) — pasted out of
         // its array it becomes member nodes, like an inline-table element. A
         // nested `[[…]]` sub-group has no dotted form, so that entry falls back
-        // to the full section capture. The full capture (the `$EDITOR` block
-        // edit) keeps the `[[…]]` header.
-        Target::AotEntry(h) => {
-            if relative {
-                match aot_entry_member_fragments(syntax, h) {
-                    Ok(frags) => frags.concat(),
-                    Err(_) => section_text(syntax, &[], h.index(), true),
+        // to the full capture. The full capture (`Replace`'s counterpart) keeps
+        // the `[[…]]` header and every section of the entry.
+        Target::AotEntry(_) => {
+            let members = match relative {
+                true => aot_entry_member_fragments(syntax, &idx, path).ok(),
+                false => None,
+            };
+            match members {
+                Some(frags) => frags.concat(),
+                None => {
+                    table_fragment(syntax, &idx, &proj.root, path, relative).unwrap_or_default()
                 }
-            } else {
-                section_text(syntax, &[], h.index(), true)
             }
         }
         // The whole `[[x]]` group: all of its entries, in order.
-        Target::AotGroup => match aot_group_span(syntax, path) {
-            Some((start, end)) => {
-                let els: Vec<_> = syntax.children_with_tokens().collect();
-                els[start..end]
-                    .iter()
-                    .map(|e| match e {
-                        NodeOrToken::Node(n) => n.to_string(),
-                        NodeOrToken::Token(t) => t.text().to_string(),
-                    })
-                    .collect()
-            }
-            None => String::new(),
-        },
+        Target::AotGroup => {
+            table_fragment(syntax, &idx, &proj.root, path, relative).unwrap_or_default()
+        }
         Target::Comment(_) => String::new(),
     }
 }

@@ -14,7 +14,7 @@ use super::replace_delete::{
     section_end, table_member_spans,
 };
 use super::tree_nav::{extend_over_newline, is_scalar_kind, node_at};
-use crate::model::cst_project::{header_path, walk, CstIndex, Target};
+use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::MutateError;
 use crate::model::node::{Node, Seg};
 use taplo::rowan::NodeOrToken;
@@ -49,7 +49,7 @@ pub(crate) fn convert_kind(
         KT::ArrayInline | KT::ArrayMultiline
             if matches!(node.kind, crate::model::node::NodeKind::ArrayOfTables) =>
         {
-            convert_aot_to_array(tree, path, matches!(target, KT::ArrayMultiline))
+            convert_aot_to_array(tree, &idx, path, matches!(target, KT::ArrayMultiline))
         }
         KT::ArrayInline | KT::ArrayMultiline => convert_array(tree, &idx, path, target),
         KT::ArrayOfTables => convert_array_to_aot(tree, &idx, path),
@@ -261,6 +261,13 @@ pub(crate) fn convert_array(
     }
 }
 
+/// The path of the node a header opens.
+fn owner_path<'a>(idx: &'a CstIndex, header: &SyntaxNode) -> &'a [Seg] {
+    idx.iter()
+        .find(|(_, t)| matches!(t, Target::Header(h) | Target::AotEntry(h) if h == header))
+        .map_or(&[], |(p, _)| p.as_slice())
+}
+
 /// `K` on an `[A/T]` group: rewrite the whole group as a keyed array of inline
 /// tables (`key = [{ … }, …]`, inline or multiline) — the two container kinds
 /// are equivalent. Requires a contiguous group span whose entries hold only
@@ -270,18 +277,14 @@ pub(crate) fn convert_array(
 /// at root) — the same capture rule as the `[T/S]` conversions.
 pub(crate) fn convert_aot_to_array(
     tree: &SyntaxNode,
+    idx: &CstIndex,
     path: &[Seg],
     multiline: bool,
 ) -> Result<(), MutateError> {
-    let (start, end) = aot_group_span(tree, path).ok_or(MutateError::Unsupported)?;
-    // A sub-section anywhere under the group belongs to one of its entries and
-    // has no place in an inline-table element.
-    if tree.children().any(|n| {
-        n.kind() == SyntaxKind::TABLE_HEADER && {
-            let p = header_path(&n);
-            p.len() > path.len() && p.starts_with(path)
-        }
-    }) {
+    let (start, end) = aot_group_span(idx, path).ok_or(MutateError::Unsupported)?;
+    // A sub-section has no place in an inline-table element.
+    let is_entry = |s: &MemberSpan| matches!(s, MemberSpan::Section(h) if owner_path(idx, h).len() == path.len() + 1);
+    if !table_member_spans(idx, path).iter().all(is_entry) {
         return Err(MutateError::Illegal(
             "an entry holds a sub-section — flatten it first".into(),
         ));
@@ -334,7 +337,7 @@ pub(crate) fn convert_aot_to_array(
     let parent_path = &path[..path.len() - 1];
     let capture_ok = match &preceding {
         None => parent_path.is_empty(),
-        Some(p) => header_path(p) == parent_path && p.kind() == SyntaxKind::TABLE_HEADER,
+        Some(p) => owner_path(idx, p) == parent_path,
     };
     if !capture_ok {
         return Err(MutateError::Illegal(
@@ -624,7 +627,7 @@ pub(crate) fn convert_table(
     };
     let spans = table_member_spans(idx, path);
     if spans.iter().any(|s| match s {
-        MemberSpan::Section(sh) => header_path(sh) != *path,
+        MemberSpan::Section(sh) => *sh != h,
         MemberSpan::Entry(_) => true,
     }) {
         return Err(MutateError::Illegal(
@@ -652,7 +655,7 @@ pub(crate) fn convert_table(
     let parent_path = &path[..path.len() - 1];
     let capture_ok = match &preceding {
         None => parent_path.is_empty(),
-        Some(p) => header_path(p) == parent_path && p.kind() == SyntaxKind::TABLE_HEADER,
+        Some(p) => owner_path(idx, p) == parent_path,
     };
     if !capture_ok {
         return Err(MutateError::Illegal(

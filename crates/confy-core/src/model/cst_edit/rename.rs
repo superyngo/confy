@@ -36,17 +36,16 @@ pub(crate) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(
     // This is also the segment that sub-scope headers share as a prefix.
     let seg_pos = path.len().saturating_sub(1);
 
-    // All [section] headers anywhere under `path` (may be sub-tables or nested
-    // scope tables inside AoT entries). These always need the same segment renamed
+    // All `[section]` and `[[section]]` headers anywhere under `path`, a group's own
+    // entries included. These always need the same segment renamed
     // whenever the owning path is renamed.
     let sub_scope_headers: Vec<SyntaxNode> = idx
         .iter()
         .filter_map(|(p, t)| {
             if p.len() > path.len() && p[..path.len()] == *path {
-                if let Target::Header(n) = t {
-                    Some(n.clone())
-                } else {
-                    None
+                match t {
+                    Target::Header(n) | Target::AotEntry(n) => Some(n.clone()),
+                    _ => None,
                 }
             } else {
                 None
@@ -106,26 +105,7 @@ pub(crate) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(
 
         // AoT group: rename ALL `[[group]]` entry headers + any nested sub-scope headers.
         Some(Target::AotGroup) => {
-            // Collect the AoT entry headers.
-            let entry_nodes: Vec<SyntaxNode> = idx
-                .iter()
-                .filter_map(|(p, t)| {
-                    if p.len() == path.len() + 1
-                        && p[..path.len()] == *path
-                        && matches!(p.last(), Some(Seg::Index(_)))
-                    {
-                        if let Target::AotEntry(n) = t {
-                            Some(n.clone())
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            if entry_nodes.is_empty() && sub_scope_headers.is_empty() {
+            if sub_scope_headers.is_empty() {
                 return Err(MutateError::NotFound);
             }
 
@@ -140,16 +120,7 @@ pub(crate) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(
                 }
             }
 
-            // Rename each [[group]] entry header.
             let hdr_idx = header_seg_idx(path, seg_pos);
-            for entry_node in &entry_nodes {
-                let kn = entry_node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::KEY)
-                    .ok_or(MutateError::NotFound)?;
-                rename_key_seg_at_pos(kn, hdr_idx, new_key)?;
-            }
-            // Rename the same segment in nested sub-scope headers.
             for sub in &sub_scope_headers {
                 let kn = sub
                     .children()

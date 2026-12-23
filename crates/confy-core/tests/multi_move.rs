@@ -379,7 +379,10 @@ fn random_moves(format: DocFormat, seed: u64) {
         // the comments inside it are lost.
         let flattened: Vec<usize> = picked
             .iter()
-            .filter(|p| format == Toml && matches!(p[..], [Seg::Key(_), Seg::Index(_)]))
+            .filter(|p| {
+                let holder = tree.node_at(&p[..p.len() - 1]).unwrap();
+                matches!(holder.kind, NodeKind::ArrayOfTables)
+            })
             .filter(|_| !matches!(dest.kind, NodeKind::ArrayOfTables))
             .flat_map(|p| comment_ids(&before.serialize_fragment(p)))
             .collect();

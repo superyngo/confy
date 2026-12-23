@@ -584,10 +584,14 @@ fn rename_synthetic_dotted_table_inside_scope_table() {
 
 #[test]
 fn rename_sub_table_next_to_aot_group() {
-    // `[grp.sub]` alongside `[[grp]]` projects at `grp.sub` (no Index seg).
+    // `[grp.sub]` belongs to the `[[grp]]` entry above it.
     let mut d = doc("[[grp]]\nn = 1\n[grp.sub]\nx = 1\n");
     d.apply(Mutation::Rename {
-        path: vec![Seg::Key("grp".into()), Seg::Key("sub".into())],
+        path: vec![
+            Seg::Key("grp".into()),
+            Seg::Index(0),
+            Seg::Key("sub".into()),
+        ],
         new_key: "zzz".into(),
     })
     .unwrap();

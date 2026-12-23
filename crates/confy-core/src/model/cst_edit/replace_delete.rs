@@ -2,7 +2,7 @@
 //! the table/section/member-span machinery they share — split out of
 //! `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
-use super::aot_group::{aot_entry_end_from, aot_group_span, idx_target_is_aot};
+use super::aot_group::{aot_entry_end_from, contiguous_span};
 use super::convert::struct_node;
 use super::dotted_table::{
     dotted_ancestor_prefix_len, dotted_member_entries, inline_ancestor_len, inline_member_entries,
@@ -86,9 +86,9 @@ impl MemberSpan {
     }
 }
 
-/// The member spans of the table at `path`, in document order. Empty when `path`
-/// addresses no root-level table content (e.g. a sub-table of an AoT entry,
-/// whose path contains a `Seg::Index`).
+/// The member spans of the table at `path`, in document order; of a `[[…]]` entry
+/// or a whole array of tables, every section that belongs to it. Empty when `path`
+/// addresses no root-level table content.
 pub(crate) fn table_member_spans(idx: &CstIndex, path: &[Seg]) -> Vec<MemberSpan> {
     if path.is_empty() {
         return Vec::new();
@@ -167,6 +167,12 @@ pub(crate) fn path_key_display(path: &[Seg]) -> String {
         })
         .collect::<Vec<_>>()
         .join(".")
+}
+
+/// `path` as a header spells it: its keys, without the array indexes.
+pub(crate) fn key_path(path: &[Seg]) -> Vec<Seg> {
+    let is_key = |s: &&Seg| matches!(s, Seg::Key(_));
+    path.iter().filter(is_key).cloned().collect()
 }
 
 /// The number of key segments written in an entry's own `KEY` text.
@@ -332,7 +338,7 @@ pub(crate) fn replace_table_spans(
                 SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
             )
         }) {
-            if !header_path(&h).starts_with(path) {
+            if !header_path(&h).starts_with(&key_path(path)) {
                 return Err(MutateError::Illegal(format!(
                     "the edited block defines `[{}]` outside this table",
                     path_key_display(&header_path(&h))
@@ -408,10 +414,12 @@ pub(crate) fn replace_value(
         Some(t) => t,
         None => return Err(MutateError::NotFound),
     };
-    // Whole-group replace (`$EDITOR` on an AoT *group* node): swap all of its
-    // `[[x]]` entries for the edited fragment.
-    if let Target::AotGroup = &target {
-        let (start, end) = aot_group_span(tree, path).ok_or(MutateError::Unsupported)?;
+    // Replace of a whole `[[aot]]` entry or group, sub-sections included.
+    if let Target::AotGroup | Target::AotEntry(_) = &target {
+        let spans = table_member_spans(&idx, path);
+        let Some((start, end)) = contiguous_span(&spans) else {
+            return replace_table_spans(tree, path, &spans, toml).map(|()| None);
+        };
         let parse = taplo::parser::parse(toml);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
@@ -424,9 +432,9 @@ pub(crate) fn replace_value(
         tree.splice_children(start..end, els);
         return Ok(None);
     }
-    // Whole-section replace (`$EDITOR` on a `[table]` or `[[aot]]` entry): swap the
-    // section's elements for the edited fragment.
-    if let Target::Header(header) | Target::AotEntry(header) = &target {
+    // Whole-section replace (`$EDITOR` on a `[table]`): swap the section's elements
+    // for the edited fragment.
+    if let Target::Header(header) = &target {
         let parse = taplo::parser::parse(toml);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
@@ -437,11 +445,7 @@ pub(crate) fn replace_value(
             e.detach();
         }
         let i = header.index();
-        let end = if header.kind() == SyntaxKind::TABLE_ARRAY_HEADER {
-            section_end_strict_from(header)
-        } else {
-            section_end_from(header, path)
-        };
+        let end = section_end_from(header, path);
         tree.splice_children(i..end, els);
         return Ok(None);
     }
@@ -666,8 +670,8 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
         if path.is_empty() {
             return Err(MutateError::Unsupported);
         }
-        if matches!(path.last(), Some(Seg::Key(_)))
-            && node_at(&proj.root, path).is_some_and(|n| matches!(n.kind, NodeKind::Table))
+        if node_at(&proj.root, path)
+            .is_some_and(|n| matches!(n.kind, NodeKind::Table | NodeKind::ArrayOfTables))
         {
             let spans = table_member_spans(&idx, path);
             if !spans.is_empty() {
@@ -714,16 +718,10 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
                     _ => return Err(MutateError::Unsupported),
                 }
             }
-            Target::AotGroup => lines.extend(
-                root.iter()
-                    .filter_map(|e| e.as_node())
-                    .filter(|n| {
-                        n.kind() == SyntaxKind::TABLE_ARRAY_HEADER && header_path(n) == *path
-                    })
-                    .map(|n| (n.index(), section_end_strict_from(n))),
-            ),
-            Target::Header(h) => lines.push((h.index(), section_end_from(h, path))),
-            Target::AotEntry(h) => lines.push((h.index(), aot_entry_end_from(h, &header_path(h)))),
+            // Tables all have member spans.
+            Target::Header(_) | Target::AotEntry(_) | Target::AotGroup => {
+                return Err(MutateError::NotFound)
+            }
         }
     }
     let offset = |i: usize| root.get(i).map_or(full.len(), start_of);
@@ -816,6 +814,7 @@ pub(crate) fn section_end_strict_from(header: &SyntaxNode) -> usize {
 /// [`section_end`] starting from the header **node** — see
 /// [`section_end_strict_from`] for why the index-based form is slow.
 pub(crate) fn section_end_from(header: &SyntaxNode, t_path: &[Seg]) -> usize {
+    let keys = key_path(t_path);
     let mut k = header.index() + 1;
     let mut sib = header.next_sibling_or_token();
     while let Some(el) = sib {
@@ -823,7 +822,7 @@ pub(crate) fn section_end_from(header: &SyntaxNode, t_path: &[Seg]) -> usize {
             if matches!(
                 n.kind(),
                 SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) && !header_path(n).starts_with(t_path)
+            ) && !header_path(n).starts_with(&keys)
             {
                 return k;
             }
@@ -865,8 +864,11 @@ pub(crate) fn extent_end_offset(tree: &SyntaxNode, path: &[Seg]) -> Result<usize
         Target::Header(header) => idx_to_offset(section_end_from(header, path)),
         Target::AotEntry(header) => idx_to_offset(aot_entry_end_from(header, &header_path(header))),
         Target::AotGroup => {
-            let (_, end) = aot_group_span(tree, path).ok_or(MutateError::NotFound)?;
-            idx_to_offset(end)
+            let spans = table_member_spans(&idx, path);
+            let Some(MemberSpan::Section(last)) = spans.last() else {
+                return Err(MutateError::NotFound);
+            };
+            idx_to_offset(section_end_strict_from(last))
         }
         // A keyed entry or an array element: its own span.
         Target::Entry(n) | Target::ArrayElement(n) => usize::from(n.text_range().end()),
@@ -896,13 +898,14 @@ pub(crate) fn extent_end_offset(tree: &SyntaxNode, path: &[Seg]) -> Result<usize
 /// `header_idx`: everything until the next header that is *not* a descendant of
 /// `t_path` (so nested sub-tables stay with their parent), or end of document.
 pub(crate) fn section_end(tree: &SyntaxNode, t_path: &[Seg], header_idx: usize) -> usize {
+    let keys = key_path(t_path);
     let els: Vec<_> = tree.children_with_tokens().collect();
     for (k, el) in els.iter().enumerate().skip(header_idx + 1) {
         if let NodeOrToken::Node(n) = el {
             if matches!(
                 n.kind(),
                 SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) && !header_path(n).starts_with(t_path)
+            ) && !header_path(n).starts_with(&keys)
             {
                 return k;
             }
@@ -1320,28 +1323,29 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             parent.splice_children(start..end, new_els);
             Ok(())
         }
-        // Comment out a whole `[table]` / `[[aot]]` section, line by line.
-        Target::Header(header) | Target::AotEntry(header) => {
-            let strict = idx_target_is_aot(&header);
-            let i = header.index();
-            let end = if strict {
-                section_end_strict_from(&header)
-            } else {
-                section_end_from(&header, path)
-            };
-            comment_out_section(tree, i, end)
+        // Comment out a whole `[table]` / `[[aot]]` entry, line by line.
+        Target::Header(_) | Target::AotEntry(_) => {
+            remark_table_spans(tree, &table_member_spans(&idx, path))
         }
         _ => Err(MutateError::Unsupported),
     }
 }
 
 /// Comment out each of a table's member spans independently (reverse document
-/// order, so earlier splice offsets stay valid) — the implicit/mixed-table
-/// fallback branch of `remark`, above. Each span becomes its own standalone
+/// order, so earlier splice offsets stay valid). Each span becomes its own standalone
 /// comment in place; spans are never merged into one contiguous block, since
 /// they may already be scattered (`docs/reference/MUTATIONS.md` *Member spans*).
 fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), MutateError> {
-    for s in spans.iter().rev() {
+    // Measured first: a section runs up to the next header, which is gone once the
+    // section below is commented out.
+    let ends: Vec<usize> = spans
+        .iter()
+        .map(|s| match s {
+            MemberSpan::Section(header) => section_end_strict_from(header),
+            MemberSpan::Entry(entry) => entry.index() + 1,
+        })
+        .collect();
+    for (s, end) in spans.iter().zip(ends).rev() {
         match s {
             MemberSpan::Entry(entry) => {
                 let parent = entry.parent().ok_or(MutateError::NotFound)?;
@@ -1350,11 +1354,7 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
                 let i = entry.index();
                 parent.splice_children(i..i + 1, vec![NodeOrToken::Token(tok)]);
             }
-            MemberSpan::Section(header) => {
-                let i = header.index();
-                let end = section_end_strict_from(header);
-                comment_out_section(tree, i, end)?;
-            }
+            MemberSpan::Section(header) => comment_out_section(tree, header.index(), end)?,
         }
     }
     Ok(())
