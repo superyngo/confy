@@ -38,7 +38,8 @@ function check(name, cond, extra = "") {
 }
 
 const result = await esbuild.build({
-  entryPoints: [path.join(here, "host-io.ts")],
+  // `pickOpenFile` from the same bundle: it records what an opened file held.
+  stdin: { contents: 'export * from "./host-io.ts"; export { pickOpenFile } from "./fs.ts";', resolveDir: here, loader: "ts" },
   bundle: true,
   write: false,
   format: "esm",
@@ -53,6 +54,7 @@ const {
   openFromUrl,
   formatFromNameOrType,
   resolveSchemaFetchRequest,
+  pickOpenFile,
 } =
   await import(modUrl);
 
@@ -80,7 +82,7 @@ function fakeHandle(name) {
 }
 
 function fakeIo(overrides = {}) {
-  const calls = { send: [], ok: [], err: [], adoptFile: [], attachFile: [], afterSaveAs: [], beforeConvertWrite: 0 };
+  const calls = { send: [], ok: [], err: [], adoptFile: [], attachFile: [], afterSaveAs: [], asked: [], beforeConvertWrite: 0 };
   const session = {};
   return {
     calls,
@@ -88,6 +90,7 @@ function fakeIo(overrides = {}) {
     canSaveAs: true,
     getSnap: () => ({ doc_format: "Toml" }),
     getSession: () => session,
+    ask: async (msg) => (calls.asked.push(msg), false),
     send: (i) => calls.send.push(i),
     batch: (fn) => fn(),
     serialize: () => "key = 1\n",
@@ -234,6 +237,38 @@ console.log("\n-- doConvertWrite() --");
     JSON.stringify(opts?.types ?? []).includes(".yml"),
     JSON.stringify(opts?.types),
   );
+  delete globalThis.window;
+}
+
+// ---- another program changed the file ----
+console.log("\n-- save over a changed file --");
+{
+  // One "disk" behind handles from the real open and save paths.
+  let disk = "\uFEFFv = 0\n";
+  const file = () => ({ name: "a.toml", text: async () => disk.replace(/^\uFEFF/, "") });
+  const handle = { getFile: async () => file(), createWritable: async () => ({ write: async (t) => { disk = t; }, close: async () => {} }) };
+  globalThis.window = { showSaveFilePicker: async () => handle, showOpenFilePicker: async () => [handle] };
+  const opened = await pickOpenFile();
+  let text = "v = 1\n", answer = false;
+  const io = fakeIo({ getHandle: () => opened.handle, serialize: () => text });
+  io.ask = async (m) => (io.calls.asked.push(m), answer);
+  await doQuickSave(io);
+  check("unchanged since open: no question", disk === "v = 1\n" && io.calls.asked.length === 0, JSON.stringify(io.calls));
+  text = "v = 2\n";
+  await doQuickSave(io);
+  check("our own save is not a change", disk === "v = 2\n" && io.calls.asked.length === 0, JSON.stringify(io.calls));
+  disk = "v = 2\nother = 1\n";
+  text = "v = 3\n";
+  io.calls.send.length = 0;
+  await doQuickSave(io);
+  check("changed, declined: the file and the unsaved state stay", disk === "v = 2\nother = 1\n" && io.calls.asked.length === 1 && io.calls.send.length === 0, JSON.stringify(io.calls));
+  answer = true;
+  await doQuickSave(io);
+  check("changed, agreed: overwritten", disk === "v = 3\n" && io.calls.asked.length === 2 && marked(io, "v = 3\n"));
+  opened.handle.getFile = async () => { throw new Error("NotFoundError"); };
+  text = "v = 4\n";
+  await doQuickSave(io);
+  check("deleted file: saved without a question", disk === "v = 4\n" && io.calls.asked.length === 2);
   delete globalThis.window;
 }
 

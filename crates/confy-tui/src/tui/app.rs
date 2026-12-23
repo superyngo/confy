@@ -10,7 +10,7 @@ use crate::model::document::{OnCollision, Target};
 use crate::model::node::{Format, NodeKind, NodeTree, Path};
 #[cfg(test)]
 use crate::tui::state::Clipboard;
-use crate::tui::state::{Mode, PasteSlot};
+use crate::tui::state::{Mode, PasteSlot, PromptKind};
 
 pub struct App {
     pub session: Session,
@@ -20,6 +20,8 @@ pub struct App {
     pub source_path: Option<PathBuf>,
     /// The source file carried a UTF-8 BOM (stripped on load, re-emitted on save).
     pub bom: bool,
+    /// What `source_path` held when it was loaded or last saved.
+    pub disk_text: Option<String>,
     /// Vertical scroll offset (in display rows) of the detail popup.
     pub detail_scroll: u16,
     /// Vertical scroll offset (in display rows) of the help overlay.
@@ -92,6 +94,7 @@ impl App {
             rows: Vec::new(),
             source_path: None,
             bom: false,
+            disk_text: None,
             detail_scroll: 0,
             help_scroll: 0,
             table_offset: Cell::new(0),
@@ -110,6 +113,7 @@ impl App {
             rows: Vec::new(),
             source_path: None,
             bom: false,
+            disk_text: None,
             detail_scroll: 0,
             help_scroll: 0,
             table_offset: Cell::new(0),
@@ -838,6 +842,12 @@ impl App {
     // ---- Save (HOST fs write) ----
 
     pub fn save(&mut self) {
+        self.write_source(false);
+    }
+
+    /// `overwrite`: the user has already agreed to replace a file that another
+    /// program changed.
+    fn write_source(&mut self, overwrite: bool) {
         let Some(ref path) = self.source_path else {
             self.session
                 .dispatch(confy_core::session::Intent::SetHostNotice {
@@ -861,10 +871,16 @@ impl App {
                 });
             return;
         }
+        let known = self.disk_text.as_deref();
+        if !overwrite && known.is_some_and(|k| crate::changed_on_disk(&path, k)) {
+            self.session.mode = Mode::Prompt(PromptKind::SaveConflict);
+            return;
+        }
         let text = doc.serialize();
         match crate::write_document(&path, &text, self.bom) {
             Ok(()) => {
                 doc.mark_saved();
+                self.disk_text = Some(text);
                 self.session
                     .dispatch(confy_core::session::Intent::SetHostNotice {
                         key: "tui.host.saved".to_string(),
@@ -910,7 +926,12 @@ impl App {
     // ---- Prompt ----
 
     pub fn handle_prompt_key(&mut self, c: char) -> PromptOutcome {
+        let overwrite =
+            c == 'y' && matches!(self.session.mode, Mode::Prompt(PromptKind::SaveConflict));
         let outcome = self.session.apply(Intent::PromptKey(c));
+        if overwrite {
+            self.write_source(true);
+        }
         if outcome.quit {
             PromptOutcome::Quit
         } else {

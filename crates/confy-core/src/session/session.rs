@@ -2416,6 +2416,10 @@ impl Session {
                 }
                 false
             }
+            Mode::Prompt(PromptKind::SaveConflict) => {
+                self.mode = self.resting_mode();
+                false
+            }
             Mode::Prompt(PromptKind::ConfirmQuit) => match c {
                 'y' => {
                     self.mode = Mode::Normal;

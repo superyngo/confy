@@ -288,7 +288,7 @@ fn run_convert(
     let from_fmt = resolve_format(from, input, lang)?;
     let to_fmt = resolve_format(to, output, lang)?;
 
-    let crate::LoadedDocument { doc, bom } =
+    let crate::LoadedDocument { doc, bom, .. } =
         crate::load_document(input, from_fmt).map_err(|e| {
             anyhow::anyhow!(
                 "{}",

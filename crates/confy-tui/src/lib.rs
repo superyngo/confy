@@ -23,6 +23,9 @@ pub struct LoadedDocument {
     pub doc: AnyDocument,
     /// The file started with a UTF-8 BOM; `write_document` re-emits it.
     pub bom: bool,
+    /// The file's text without the BOM, to notice later that another program
+    /// changed it (`changed_on_disk`).
+    pub text: String,
 }
 
 /// Host-side file load — the filesystem boundary. The core never reads files: this
@@ -44,7 +47,18 @@ pub fn load_document(path: &Path, format: DocFormat) -> anyhow::Result<LoadedDoc
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
     doc.set_filename(filename);
-    Ok(LoadedDocument { doc, bom })
+    let text = text.to_string();
+    Ok(LoadedDocument { doc, bom, text })
+}
+
+/// Does `path` hold something other than `known`, the text this program last read
+/// or wrote there? Compares content, so touching the file does not count. A deleted
+/// file has nothing left to overwrite; one that cannot be read counts as changed.
+pub fn changed_on_disk(path: &Path, known: &str) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => bytes.strip_prefix(UTF8_BOM.as_bytes()).unwrap_or(&bytes) != known.as_bytes(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Host-side file write — the other half of the filesystem boundary. Writes
@@ -142,6 +156,10 @@ mod tests {
         let f = write_temp(".json", "\u{feff}{\"a\": 1}\n");
         let loaded = load_document(f.path(), DocFormat::Json).unwrap();
         assert!(loaded.bom);
+        assert!(
+            !changed_on_disk(f.path(), &loaded.text),
+            "a BOM is not a change"
+        );
         assert_eq!(loaded.doc.serialize(), "{\"a\": 1}\n");
         write_document(f.path(), &loaded.doc.serialize(), loaded.bom).unwrap();
         assert_eq!(

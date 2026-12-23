@@ -799,6 +799,7 @@ fn draw_prompt_overlay(f: &mut Frame, app: &App) {
     let legend_key = match pk {
         PromptKind::Collision { .. } => "tui.prompt.collision.legend",
         PromptKind::ConfirmQuit => "tui.prompt.confirm-quit.legend",
+        PromptKind::SaveConflict => "tui.prompt.save-conflict.legend",
         PromptKind::TypeChange { .. } => "tui.prompt.type-change.legend",
         PromptKind::ArrayUpgrade { .. } => "tui.prompt.array-upgrade.legend",
     };

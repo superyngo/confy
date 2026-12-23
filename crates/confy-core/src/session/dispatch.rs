@@ -614,6 +614,7 @@ impl super::Session {
 fn prompt_view(pk: &PromptKind) -> PromptView {
     match pk {
         PromptKind::ConfirmQuit => PromptView::ConfirmQuit,
+        PromptKind::SaveConflict => PromptView::SaveConflict,
         PromptKind::Collision { .. } => PromptView::Collision,
         PromptKind::TypeChange { .. } => PromptView::TypeChange,
         PromptKind::ArrayUpgrade { .. } => PromptView::ArrayUpgrade,
@@ -638,6 +639,7 @@ pub fn prompt_question(lang: Lang, pk: &PromptKind) -> String {
     match pk {
         PromptKind::Collision { key, .. } => tr_args(lang, "core.prompt.collision", &[key]),
         PromptKind::ConfirmQuit => tr_args(lang, "core.prompt.confirm-quit", &[]),
+        PromptKind::SaveConflict => tr_args(lang, "core.prompt.save-conflict", &[]),
         PromptKind::TypeChange { from, to, note } => {
             let q = tr_args(lang, "core.prompt.type-change", &[from, to]);
             // The wrapper key owns its own leading space (` (…)` vs `（…）`):

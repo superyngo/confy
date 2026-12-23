@@ -218,6 +218,9 @@ pub enum PromptKind {
         target: Target,
     },
     ConfirmQuit,
+    /// The file changed on disk since the host loaded it. The host raises this
+    /// before a save and does the write itself on `y`.
+    SaveConflict,
     TypeChange {
         from: String,
         to: String,

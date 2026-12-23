@@ -516,7 +516,9 @@ shapes round-trip). Key types:
   the write stays dirty. `host-io.ts` runs writes one after another, and changes nothing if
   another document was opened meanwhile. A first Save and Save As keep the live document and its
   undo history (`attachFile`); Convert opens the new file (`adoptFile`) unless the document changed
-  during the write. In the middle of
+  during the write. Before writing in place, a save compares the file with what it held when it
+  was opened or last saved (`changedOnDisk` in `web/fs.ts`) and asks before overwriting another
+  program's change. In the middle of
   the header row — after Open, before `editGroup` and `#btnMore`, which occupy the right side —
   sits a **`.split-btn`**: `#btnSave` saves in place (`doSave`) and the
   adjoining `#btnSaveAs` opens the Save / Convert panel (above) — touch instead has one Save

@@ -337,7 +337,7 @@ crates/confy-tui/src/    ratatui TUI + CLI; depends on confy-core, `pub use conf
   main.rs          bin `confy`: parse args, load via load_document, run TUI
   lib.rs           `pub use confy_core::model;` + `pub mod cli; pub mod tui;` + the host fs boundary:
                    `load_document` (read → strip UTF-8 BOM → from_str_as → set_filename, returns
-                   `LoadedDocument { doc, bom }`) and `write_document` (BOM re-emit + atomic
+                   `LoadedDocument { doc, bom, text }`) and `write_document` (BOM re-emit + atomic
                    temp-file + rename, preserving the destination's Unix mode)
   cli.rs           clap args: default `confy <file> [--format]` (TUI) + `confy convert <in> <out>` subcommand
                    + `--lang <code>` (session-only language override)
@@ -346,8 +346,9 @@ crates/confy-tui/src/    ratatui TUI + CLI; depends on confy-core, `pub use conf
                    `lang = "…"` today, missing/unparsable file ⇒ defaults, never an error
   tui/
     mod.rs         re-exports; run() entry point + event loop (run_event_loop)
-    app.rs         App = thin Host wrapper: `pub session: Session` + 6 HOST-only fields
-                   (rows/source_path/bom/detail_scroll/help_scroll/table_offset); App::save = serialize → write_document
+    app.rs         App = thin Host wrapper: `pub session: Session` + 7 HOST-only fields
+                   (rows/source_path/bom/disk_text/detail_scroll/help_scroll/table_offset); App::save = serialize → write_document,
+                   asking first (`SaveConflict`) when another program changed the file (`changed_on_disk`)
     state.rs       thin re-export of confy_core::session::state
     keys.rs        KeyAction mapping + help text
     insertion.rs   thin re-export of confy_core::session::insertion

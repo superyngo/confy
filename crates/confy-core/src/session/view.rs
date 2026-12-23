@@ -226,6 +226,7 @@ pub enum ModeView {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum PromptView {
     ConfirmQuit,
+    SaveConflict,
     Collision,
     TypeChange,
     ArrayUpgrade,

@@ -75,6 +75,33 @@ export function extFor(docFormat: string): string {
   return docFormat === "Toml" ? ".toml" : docFormat === "Json" ? ".json" : ".yaml";
 }
 
+// What each open file held when it was last read or written here, so a save can
+// notice that another program changed it since.
+const knownText = new WeakMap<FsHandle, string>();
+
+function opened(f: OpenedFile): OpenedFile {
+  knownText.set(f.handle, f.text);
+  return f;
+}
+
+const withoutBom = (s: string) => s.replace(/^\uFEFF/, "");
+
+/**
+ * Does the file hold something other than the text last read or written through
+ * `handle`? A file that is gone or unreadable has nothing to compare: the write
+ * itself reports any problem.
+ */
+export async function changedOnDisk(handle: FsHandle): Promise<boolean> {
+  const known = knownText.get(handle);
+  if (known === undefined) return false;
+  try {
+    const now = await (await handle.getFile()).text();
+    return withoutBom(now) !== withoutBom(known);
+  } catch {
+    return false;
+  }
+}
+
 export interface OpenedFile {
   handle: FsHandle;
   name: string;
@@ -183,7 +210,7 @@ export async function tauriStartupFile(): Promise<OpenedFile | null> {
   if (!core) return null;
   const f = await core.invoke<RustOpenedFile | null>("startup_file");
   if (!f) return null;
-  return { handle: tauriHandle(f.path, f.name), name: f.name, text: f.text, path: f.path };
+  return opened({ handle: tauriHandle(f.path, f.name), name: f.name, text: f.text, path: f.path });
 }
 
 /** Reopen a previously-known Tauri path (desktop Open Recent menu). `null` if
@@ -195,7 +222,7 @@ export async function openTauriPath(path: string): Promise<OpenedFile | null> {
   try {
     const text = await fs.readTextFile(path);
     const name = path.split(/[\\/]/).pop() ?? path;
-    return { handle: tauriHandle(path, name), name, text, path };
+    return opened({ handle: tauriHandle(path, name), name, text, path });
   } catch {
     return null;
   }
@@ -313,7 +340,7 @@ export async function pickOpenFile(): Promise<OpenedFile | null> {
     // The plugin queries SAF's DISPLAY_NAME column for the real name; only
     // fall back to the URI's last segment if that somehow comes back empty.
     const name = res.name ?? (res.uri.split(/[\\/]/).pop() ?? res.uri);
-    return { handle: tauriHandle(res.uri, name), name, text, path: res.uri };
+    return opened({ handle: tauriHandle(res.uri, name), name, text, path: res.uri });
   }
   if (g?.dialog && g.fs) {
     // No extension filter on mobile: iOS/Android have no UTI for `.toml`/
@@ -326,14 +353,14 @@ export async function pickOpenFile(): Promise<OpenedFile | null> {
     if (!path) return null;
     const text = await g.fs.readTextFile(path);
     const name = path.split(/[\\/]/).pop() ?? path;
-    return { handle: tauriHandle(path, name), name, text, path };
+    return opened({ handle: tauriHandle(path, name), name, text, path });
   }
   const picker = openPicker();
   if (!picker) return null;
   const [handle] = await picker();
   const file = await handle.getFile();
   const text = await file.text();
-  return { handle, name: file.name, text };
+  return opened({ handle, name: file.name, text });
 }
 
 /**
@@ -375,6 +402,7 @@ export async function writeFile(handle: FsHandle, text: string): Promise<void> {
   const w = await handle.createWritable();
   await w.write(text);
   await w.close();
+  knownText.set(handle, text);
 }
 
 // ---- Download fallback (always available) ----

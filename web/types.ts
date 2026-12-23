@@ -120,6 +120,7 @@ export interface OutlineNode {
 // ---- Mode projection (session::view::ModeView) ----
 export type PromptView =
   | "ConfirmQuit"
+  | "SaveConflict"
   | "Collision"
   | "TypeChange"
   | "ArrayUpgrade";

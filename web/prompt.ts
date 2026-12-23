@@ -13,6 +13,10 @@ const PROMPT_BUTTONS: Record<PromptView, [string, string, boolean?][]> = {
     ["web.prompt.btn.cancel", "n"],
     ["web.prompt.btn.quit", "y", true],
   ],
+  SaveConflict: [
+    ["web.prompt.btn.cancel", "n"],
+    ["web.prompt.btn.overwrite", "y", true],
+  ],
   Collision: [
     ["web.prompt.btn.cancel", "n"],
     ["web.prompt.btn.rename", "r"],
@@ -31,6 +35,7 @@ const PROMPT_BUTTONS: Record<PromptView, [string, string, boolean?][]> = {
 // Short sheet/dialog title per prompt kind (the touch sheet header).
 const PROMPT_TITLES: Record<PromptView, string> = {
   ConfirmQuit: "web.prompt.title.confirmQuit",
+  SaveConflict: "web.prompt.title.saveConflict",
   Collision: "web.prompt.title.collision",
   TypeChange: "web.prompt.title.typeChange",
   ArrayUpgrade: "web.prompt.title.arrayUpgrade",

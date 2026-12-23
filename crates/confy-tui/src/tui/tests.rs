@@ -1682,6 +1682,59 @@ fn save_writes_to_file_and_resets_dirty() {
 }
 
 #[test]
+fn save_asks_before_overwriting_another_programs_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.toml");
+    let on_disk = || std::fs::read_to_string(&path).unwrap();
+    let asking = |app: &App| matches!(app.session.mode, Mode::Prompt(PromptKind::SaveConflict));
+    let edit = |app: &mut App, v: i32| {
+        app.apply_replace(vec![Seg::Key("a".into())], format!("a = {v}\n"));
+    };
+    std::fs::write(&path, "a = 1\n").unwrap();
+    let mut app = app_with("a = 1\n");
+    app.source_path = Some(path.clone());
+    app.disk_text = Some("a = 1\n".into());
+
+    // Rewritten with the same content: nothing to ask.
+    std::fs::write(&path, "a = 1\n").unwrap();
+    edit(&mut app, 2);
+    app.save();
+    assert!(!asking(&app));
+    assert_eq!(on_disk(), "a = 2\n");
+
+    // Our own save is the new baseline; another program's change is not.
+    edit(&mut app, 3);
+    std::fs::write(&path, "a = 2\nb = 1\n").unwrap();
+    app.save();
+    assert!(asking(&app));
+    app.handle_prompt_key('n');
+    assert!(!asking(&app));
+    assert_eq!(on_disk(), "a = 2\nb = 1\n");
+    assert!(app.session.is_dirty());
+
+    // It keeps asking until the user agrees.
+    app.save();
+    assert!(asking(&app));
+    app.handle_prompt_key('y');
+    assert_eq!(on_disk(), "a = 3\n");
+    assert!(!app.session.is_dirty());
+    assert!(!asking(&app));
+
+    // A deleted file has nothing to lose.
+    std::fs::remove_file(&path).unwrap();
+    edit(&mut app, 4);
+    app.save();
+    assert!(!asking(&app));
+    assert_eq!(on_disk(), "a = 4\n");
+
+    // Not readable as text any more: still someone's change.
+    std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    edit(&mut app, 5);
+    app.save();
+    assert!(asking(&app));
+}
+
+#[test]
 fn quit_when_dirty_enters_confirm_quit() {
     let mut app = app_with("a = 1\n");
     app.apply_replace(vec![Seg::Key("a".into())], "a = 2\n".into());

@@ -173,6 +173,7 @@ const io: HostIo = {
   canSaveAs: canSaveAs() && !VSHOST,
   getSnap: () => snap,
   getSession: () => session,
+  ask: askConfirm,
   send,
   batch,
   serialize: () => session?.serialize() ?? null,

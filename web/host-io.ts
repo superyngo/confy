@@ -4,6 +4,7 @@
 // sheet dismissal, download hints), so the save-copy / convert-write /
 // open-from-URL flows are written once and cannot drift between UIs.
 import {
+  changedOnDisk,
   downloadText,
   extFor,
   fetchUrlFile,
@@ -43,6 +44,8 @@ export interface HostIo {
   getFileName(): string | null;
   getHandle(): FsHandle | null;
   setHandle(h: FsHandle | null): void;
+  /** In-page yes/no question; false when the user declines. */
+  ask(message: string, okLabel: string): Promise<boolean>;
   ok(msg: string): void; // success feedback (status line / toast)
   err(msg: string): void; // failure feedback
   /** Host hook before a convert result is written (touch closes its sheets). */
@@ -243,6 +246,11 @@ export async function doQuickSave(io: HostIo): Promise<void> {
     }
     if (!handle) return saveToNewFile(io, source, text!, fmt, suggested, () => "Saved");
     try {
+      if (
+        (await changedOnDisk(handle)) &&
+        !(await io.ask(t("core.prompt.save-conflict"), t("web.prompt.btn.overwrite")))
+      )
+        return;
       await writeFile(handle, text!);
       if (io.getSession() === source) io.send({ SaveWritten: text! });
       io.ok("Saved");
