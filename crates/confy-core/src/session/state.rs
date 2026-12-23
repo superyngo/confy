@@ -137,6 +137,9 @@ pub struct ConvertState {
     pub path_cursor: usize,
     pub warnings: Vec<String>,
     pub text: String,
+    /// Set by a filesystem host before `ConvertRun`: `path` already exists,
+    /// so the run must stop at `Confirm` even when nothing is lossy.
+    pub dest_exists: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

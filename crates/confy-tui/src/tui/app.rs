@@ -459,6 +459,10 @@ impl App {
         self.session.apply(Intent::SetConvertPath(new_path));
     }
     pub fn convert_run(&mut self) {
+        // Only the host can see the disk; core then stops at the confirm step.
+        if let crate::tui::state::Mode::Convert(st) = &mut self.session.mode {
+            st.dest_exists = std::path::Path::new(&st.path).exists();
+        }
         let outcome = self.session.apply(Intent::ConvertRun);
         if let Some((path, text)) = outcome.convert_write {
             self.convert_write(&path, &text);

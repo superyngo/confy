@@ -1469,6 +1469,7 @@ impl Session {
             path_cursor: 0,
             warnings: Vec::new(),
             text: String::new(),
+            dest_exists: false,
         });
     }
 
@@ -1576,14 +1577,14 @@ impl Session {
     /// Run the conversion. Returns `Some((output_path, text))` when a write is
     /// needed — the host performs the actual `fs::write`.
     pub fn convert_run(&mut self) -> Option<(String, String)> {
-        let (target, path) = match &self.mode {
-            Mode::Convert(st) => (st.target, st.path.clone()),
+        let (target, path, dest_exists) = match &self.mode {
+            Mode::Convert(st) => (st.target, st.path.clone(), st.dest_exists),
             _ => return None,
         };
         let doc = self.doc.as_ref()?;
         match crate::model::convert::convert(doc, target) {
             Ok(result) => {
-                if result.warnings.is_empty() {
+                if result.warnings.is_empty() && !dest_exists {
                     self.mode = self.resting_mode();
                     Some((path, result.text))
                 } else {

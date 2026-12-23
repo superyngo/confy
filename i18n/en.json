@@ -396,6 +396,7 @@
   "tui.prompt.type-change.legend": "y:confirm  n:edit",
   "tui.prompt.array-upgrade.legend": "y/n",
   "tui.host.convert-success": "converted → {0}",
+  "tui.convert.dest-exists": "This file already exists and will be overwritten.",
   "tui.host.convert-write-failed": "convert write failed: {0}",
   "tui.host.editor-error": "editor error: {0}",
   "tui.host.no-save-path": "no save path set",

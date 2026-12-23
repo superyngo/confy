@@ -396,6 +396,7 @@
   "tui.prompt.type-change.legend": "y：確認  n：編輯",
   "tui.prompt.array-upgrade.legend": "y/n",
   "tui.host.convert-success": "已轉換 → {0}",
+  "tui.convert.dest-exists": "此檔案已存在，將會被覆寫。",
   "tui.host.convert-write-failed": "轉換寫入失敗：{0}",
   "tui.host.editor-error": "編輯器錯誤：{0}",
   "tui.host.no-save-path": "未設定儲存路徑",

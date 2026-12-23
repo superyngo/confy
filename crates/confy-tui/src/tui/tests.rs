@@ -461,8 +461,9 @@ fn convert_flow_opens_from_any_row() {
 #[test]
 fn convert_flow_writes_target_file() {
     let mut app = app_with("a = 1\nb = \"x\"\n");
-    let out = tempfile::Builder::new().suffix(".json").tempfile().unwrap();
-    app.source_path = Some(out.path().to_path_buf());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    app.source_path = Some(dir.path().join("in.toml"));
     app.open_convert();
     // Pick JSON.
     if let Mode::Convert(st) = &mut app.session.mode {
@@ -479,19 +480,64 @@ fn convert_flow_writes_target_file() {
     } else {
         panic!("should be on the path step");
     }
-    // Overwrite the path with the temp file and run (lossless → writes at once).
+    // Point the path at a new file and run (lossless → writes at once).
     if let Mode::Convert(st) = &mut app.session.mode {
-        st.path = out.path().to_string_lossy().into_owned();
+        st.path = out.to_string_lossy().into_owned();
     }
     app.convert_run();
     assert!(matches!(app.session.mode, Mode::Normal));
-    let written = std::fs::read_to_string(out.path()).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
     assert_eq!(written, "{\n  \"a\": 1,\n  \"b\": \"x\"\n}\n");
     // The open document is untouched.
     assert_eq!(
         app.session.doc.as_ref().unwrap().serialize(),
         "a = 1\nb = \"x\"\n"
     );
+}
+
+#[test]
+fn convert_flow_asks_before_overwriting() {
+    use crate::model::document::DocFormat;
+    use crate::tui::state::ConvertStep;
+    use confy_core::session::Intent;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, "precious").unwrap();
+    let mut app = app_with("a = 1\n");
+    let start = |app: &mut App| {
+        app.open_convert();
+        app.session.apply(Intent::SetConvertFormat(DocFormat::Json));
+        app.session
+            .apply(Intent::SetConvertPath(out.to_string_lossy().into_owned()));
+        app.convert_run();
+    };
+    start(&mut app);
+    let Mode::Convert(st) = &app.session.mode else {
+        panic!("should pause at confirm");
+    };
+    assert!(matches!(st.step, ConvertStep::Confirm));
+    assert!(st.warnings.is_empty() && st.dest_exists);
+    let backend = ratatui::backend::TestBackend::new(80, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| crate::tui::overlay_convert::draw_convert_overlay(f, &app))
+        .unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(screen.contains("already exists"), "{screen}");
+    assert!(!screen.contains("lossy"), "{screen}");
+    app.exit_convert();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "precious");
+
+    start(&mut app);
+    app.convert_confirm();
+    assert!(matches!(app.session.mode, Mode::Normal));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "{\n  \"a\": 1\n}\n");
 }
 
 #[test]

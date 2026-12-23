@@ -40,12 +40,20 @@ pub(crate) fn draw_convert_overlay(f: &mut Frame, app: &App) {
             (lines, " type path · Enter convert · Esc cancel ")
         }
         ConvertStep::Confirm => {
-            let mut lines = vec![Line::from(Span::styled(
-                format!(" Converting to {} normalizes (lossy):", st.target.name()),
-                Style::default().fg(Color::Yellow),
-            ))];
+            let yellow = Style::default().fg(Color::Yellow);
+            let mut lines = Vec::new();
+            if !st.warnings.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    format!(" Converting to {} normalizes (lossy):", st.target.name()),
+                    yellow,
+                )));
+            }
             for w in &st.warnings {
                 lines.push(Line::from(format!("   • {w}")));
+            }
+            if st.dest_exists {
+                let msg = confy_core::session::tr(app.session.lang, "tui.convert.dest-exists");
+                lines.push(Line::from(Span::styled(format!(" {msg}"), yellow)));
             }
             lines.push(Line::from(""));
             lines.push(Line::from(format!(" Write {} ?", st.path)));
