@@ -9,7 +9,7 @@
 // itself (the same trick every other extraction spec uses for module-level
 // `let`s the functions close over) — only the truly external dependencies
 // (`$`, `session`, `snap`, `send`, `t`, `askConfirm`, `setRawState`,
-// `doSave`, `tree`, `renderTree`, `getEdit`) are stubbed via `setEnv`.
+// `doQuickSave`, `tree`, `renderTree`, `getEdit`) are stubbed via `setEnv`.
 // `exitRawWrite` is async now (the confirmation is an in-page dialog, not the
 // native `confirm()` a VS Code webview's sandbox silently answers "no") — so
 // every exit below is awaited, and `flush()` drains the paths that fire it
@@ -35,7 +35,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const uiTs = readFileSync(path.join(here, "ui.ts"), "utf8");
 
-const names = ["enterRawWrite", "maybeEnterRawWrite", "applyRawEdit", "rawEditSave", "exitRawWrite", "renderRawOrTree", "applyRawAndExit", "revertRawEdit", "cancelRawEdit", "saveTreeScroll", "offsetAtScrollTop", "restorePaneScroll"];
+const names = ["enterRawWrite", "maybeEnterRawWrite", "applyRawEdit", "doSave", "exitRawWrite", "renderRawOrTree", "applyRawAndExit", "revertRawEdit", "cancelRawEdit", "saveTreeScroll", "offsetAtScrollTop", "restorePaneScroll", "rawEditDirty", "flushRawEdit", "confirmDropRawEdit", "dropRawWrite"];
 const fns = names.map((n) => uiTs.match(new RegExp(`^(?:async )?function ${n}\\([\\s\\S]*?\\n\\}`, "m"))?.[0]);
 fns.forEach((s, i) => check(`${names[i]} extracted verbatim`, !!s));
 
@@ -55,7 +55,8 @@ function t(k) { return tFn(k); }
 function send(i) { return sendFn(i); }
 function askConfirm(m, ok) { return askConfirmFn(m, ok); }
 function setRawState(next) { return setRawStateFn(next); }
-function doSave() { return doSaveFn(); }
+const VSHOST = false, io = {};
+function doQuickSave() { return doSaveFn(); }
 function renderTree(...a) { return renderTreeFn(...a); }
 function getEdit() { return getEditFn(); }
 function applyRawChrome() {}
@@ -95,6 +96,10 @@ export ${fns[8]}
 export ${fns[9]}
 export ${fns[10]}
 export ${fns[11]}
+${fns[12]}
+${fns[13]}
+export ${fns[14]}
+export ${fns[15]}
 `;
 
 const built = await esbuild.build({
@@ -304,13 +309,13 @@ console.log("\n-- applyRawEdit(): R4/R5 commit detection + buffer handling --");
 }
 
 // ---- 4. R6: ⌘S is apply-if-dirty-then-save; a failed Apply never saves ----
-console.log("\n-- rawEditSave(): R6 apply-if-dirty-then-save --");
+console.log("\n-- doSave(): R6 apply-if-dirty-then-save --");
 {
   freshEnv({ serialize: () => "a = 1\n" });
   mod.setEnv({ snap: { doc_revision: 1 } }); // dispatch below never moves this
   mod.enterRawWrite("a = 1\n");
   els.rawEdit.value = "still broken [[[";
-  await mod.rawEditSave();
+  await mod.doSave();
   check("⌘S does not save when the dirty buffer's Apply failed", doSaveCalls === 0);
 }
 {
@@ -321,7 +326,7 @@ console.log("\n-- rawEditSave(): R6 apply-if-dirty-then-save --");
   });
   mod.enterRawWrite("a = 1\n");
   els.rawEdit.value = "a = 2\n";
-  await mod.rawEditSave();
+  await mod.doSave();
   check("⌘S saves once the dirty buffer's Apply committed", doSaveCalls === 1);
   check("⌘S's Apply used the empty path", sentIntents.some((i) => i?.ApplyReplace?.path?.length === 0));
 }
@@ -330,8 +335,42 @@ console.log("\n-- rawEditSave(): R6 apply-if-dirty-then-save --");
   mod.setEnv({ snap: { doc_revision: 1 } });
   mod.enterRawWrite("a = 1\n");
   // Buffer left exactly as seeded — clean, no Apply should be attempted.
-  await mod.rawEditSave();
+  await mod.doSave();
   check("⌘S on a clean buffer saves directly, with no Apply dispatched", doSaveCalls === 1 && sentIntents.length === 0);
+}
+
+{
+  freshEnv({ serialize: () => "a = 1\n" });
+  els.rawEdit.value = "anything"; // Tree/Raw view: the pane is not an edit
+  await mod.doSave();
+  check("doSave outside write mode never applies the pane", doSaveCalls === 1 && sentIntents.length === 0);
+}
+check("Save As / Convert flushes the buffer too", /function openSaveAs\(\) \{\s*if \(flushRawEdit\(\)\) openSaveConvert\(io\);/.test(uiTs));
+check("no route opens the panel around that flush", (uiTs.match(/openSaveConvert\(io\)/g) ?? []).length === 1);
+
+// ---- 4b. Opening another document from write mode ----
+console.log("\n-- opening another document drops the Raw buffer, asking first --");
+{
+  freshEnv({ serialize: () => "a = 1\n" });
+  let asked = 0;
+  mod.setEnv({ askConfirm: () => { asked++; return Promise.resolve(confirmAnswer); } });
+  check("not in write mode: no question", (await mod.confirmDropRawEdit()) === true && asked === 0);
+  mod.enterRawWrite("a = 1\n");
+  check("clean buffer: no question", (await mod.confirmDropRawEdit()) === true && asked === 0);
+  els.rawEdit.value = "a = 2\n";
+  confirmAnswer = false;
+  check("dirty buffer, declined: stay", (await mod.confirmDropRawEdit()) === false && asked === 1);
+  check("declining keeps the typed text", els.rawEdit.value === "a = 2\n" && mod.getRawState() === "write");
+  confirmAnswer = true;
+  check("dirty buffer, accepted: go on", (await mod.confirmDropRawEdit()) === true && asked === 2);
+  mod.dropRawWrite();
+  check("the swap leaves write mode and forgets the baseline", mod.getRawState() === "view" && mod.getBaseline() === null);
+}
+const openTextSrc = uiTs.match(/^function openText\([\s\S]*?\n\}/m)?.[0] ?? "";
+check("openText drops write mode, except on a VS Code reload", /if \(!hostInitiated\) dropRawWrite\(\);/.test(openTextSrc));
+for (const fn of ["doNew", "openRecentPath", "doOpen"]) {
+  const body = uiTs.match(new RegExp(`^async function ${fn}\\([\\s\\S]*?\\n\\}`, "m"))?.[0] ?? "";
+  check(`${fn} asks before opening`, /if \(!\(await confirmDropRawEdit\(\)\)\) return;/.test(body));
 }
 
 // ---- 5. R7: Escape confirm-gates on dirtiness ----

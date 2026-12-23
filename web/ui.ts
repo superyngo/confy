@@ -187,7 +187,16 @@ const io: HostIo = {
       void rebuildMenu();
     }
   },
-  adoptFile: (text, format, handle, name) => openText(text, format, handle, name),
+  adoptFile: (text, format, handle, name) => {
+    // Saving from Raw write mode keeps the user typing where they were.
+    const el = $<HTMLTextAreaElement>("rawEdit");
+    const caret = rawState === "write" ? ([el.selectionStart, el.selectionEnd] as const) : null;
+    openText(text, format, handle, name);
+    if (caret && rawState !== "write") {
+      send("BeginEditDocument");
+      el.setSelectionRange(...caret);
+    }
+  },
 };
 
 // ---- bootstrap ----
@@ -208,14 +217,16 @@ function chooseLang(lang: Lang) {
 // Menu > File > New > <format>: same as reloading the page with no startup
 // file/URL — discard the current doc and load the built-in sample in the
 // chosen format. No confirmation, matching a browser refresh's unconditional
-// discard.
-function doNew(format: SampleFormat): void {
+// discard — except for unapplied Raw text.
+async function doNew(format: SampleFormat): Promise<void> {
+  if (!(await confirmDropRawEdit())) return;
   loadSample(format, openSample);
 }
 
 // Menu > File > Open Recent handler: reopen a previously-known Tauri path.
 // Missing file (deleted/moved on disk) drops it from the list with an error.
 async function openRecentPath(path: string): Promise<void> {
+  if (!(await confirmDropRawEdit())) return;
   const opened = await openTauriPath(path);
   if (!opened) {
     recentRemove(path);
@@ -254,7 +265,7 @@ async function main() {
     doOpen,
     openUrlModal,
     doSave,
-    openSaveConvert: () => openSaveConvert(io),
+    openSaveConvert: openSaveAs,
     send,
     undo: () => uiUndo(),
     redo: () => uiRedo(),
@@ -304,6 +315,8 @@ function openText(
   const next = replaceSession(session, text, format, (msg) => setStatus("", msg));
   if (!next) return;
   session = next;
+  // A VS Code reload keeps the user's typing: `rearmRawWriteAfterReload`.
+  if (!hostInitiated) dropRawWrite();
   // The new Session carries a new diag ring whose `seq` restarts at 0 — see
   // `resetDiagCursor`. This is the one site that swaps the session.
   resetDiagCursor();
@@ -486,14 +499,32 @@ function applyRawEdit(): boolean {
   return committed;
 }
 
-// R6: ⌘/Ctrl+S in write mode always means "save what I see" — apply the
-// buffer first only if it is dirty (differs from the last-applied
-// baseline), and stop before saving if that Apply did not commit. A clean
-// buffer saves directly, without a pointless Apply/`doc_revision` bump.
-async function rawEditSave(): Promise<void> {
-  const editEl = $<HTMLTextAreaElement>("rawEdit");
-  if (editEl.value !== rawWriteBaseline && !applyRawEdit()) return;
-  await doSave();
+// Raw write mode holds text the document has not seen yet.
+function rawEditDirty(): boolean {
+  return rawState === "write" && $<HTMLTextAreaElement>("rawEdit").value !== rawWriteBaseline;
+}
+
+// R6: saving in write mode always means "save what I see" — apply the buffer
+// first only if it is dirty, and report false (don't save) if that Apply did
+// not commit. A clean buffer costs no Apply/`doc_revision` bump. Every save
+// route goes through here: `doSave` and `openSaveAs`.
+function flushRawEdit(): boolean {
+  return !rawEditDirty() || applyRawEdit();
+}
+
+// Opening another document drops the Raw buffer: ask first when it is dirty.
+// Resolves false when the user wants to stay.
+async function confirmDropRawEdit(): Promise<boolean> {
+  return !rawEditDirty() || askConfirm(t("web.raw.discard-confirm"), t("web.common.discard"));
+}
+
+// The document under Raw write mode was replaced, so its buffer and baseline
+// describe the wrong file. Stay in Raw, showing the new one.
+function dropRawWrite() {
+  if (rawState !== "write") return;
+  rawWriteBaseline = null;
+  rawState = "view";
+  applyRawChrome();
 }
 
 // In-page confirmation dialog (`#confirm-modal`), deliberately NOT
@@ -582,7 +613,7 @@ function rawToggle(): void {
 // The band's right control, static Apply (moved here 2026-09-17 from the
 // morphing left control): commit *and* leave write mode, the mirror of
 // Cancel's discard-and-leave — both controls now end the mode, so neither is
-// a trap. Same shape as `rawEditSave`'s gate: a clean buffer just exits
+// a trap. Same shape as `flushRawEdit`'s gate: a clean buffer just exits
 // (no pointless `doc_revision` bump), and a *failed* Apply returns early, so
 // R4 still holds — the buffer and the notice stay, nothing is lost. The
 // keyboard's `⌘↩` deliberately keeps its apply-and-stay meaning (KEYMAP.md):
@@ -636,7 +667,7 @@ function onRawEditKey(ev: KeyboardEvent) {
     applyRawEdit();
   } else if (mod && (ev.key === "s" || ev.key === "S")) {
     ev.preventDefault();
-    void rawEditSave();
+    void doSave();
   } else if (mod && (ev.key === "z" || ev.key === "Z" || ev.key === "y" || ev.key === "Y")) {
     // Handled here rather than left to the browser because VS Code's webview
     // preload `preventDefault()`s ⌘/Ctrl+Z and ⌘/Ctrl+Y and forwards them to
@@ -1541,7 +1572,7 @@ function handleHostMsg(msg: HostToWebview) {
     case "exec":
       if (!session) break;
       if (msg.action === "save-as") {
-        if (!staleTree) openSaveConvert(io); // guarded per spec: a stale tree can't be saved/converted
+        if (!staleTree) openSaveAs(); // guarded per spec: a stale tree can't be saved/converted
       } else if (msg.action === "help") {
         send("EnterHelp"); // always lands on the Help tab
       } else if (msg.action === "about") {
@@ -1656,6 +1687,7 @@ function openExternalEdit(ext: { initial: string; kind: unknown }) {
 // "Save / Convert…" panel (`openSaveConvert`) is the explicit destination/
 // format-picking flow.
 function doSave(): Promise<void> {
+  if (!flushRawEdit()) return Promise.resolve();
   // VS Code host: saving is the workbench's job (dirty tracking + save-ok
   // ack); the webview only requests it.
   if (VSHOST) {
@@ -1663,6 +1695,11 @@ function doSave(): Promise<void> {
     return Promise.resolve();
   }
   return doQuickSave(io);
+}
+
+// The "Save / Convert…" panel works on the document, so it flushes Raw too.
+function openSaveAs() {
+  if (flushRawEdit()) openSaveConvert(io);
 }
 
 // Undo/redo single-owner rule (spec §Undo): in the VS Code host these forward
@@ -1711,6 +1748,7 @@ function saveCopy(path: string) {
 // browser, so the paste modal is no longer needed.
 async function doOpen() {
   if (VSHOST) return; // tab-bound document — opening is VS Code's job
+  if (!(await confirmDropRawEdit())) return;
   if (FS_AVAILABLE) {
     const opened = await pickOpenFile();
     if (!opened) return;
@@ -2523,7 +2561,7 @@ function buildSaveMenu(): HTMLElement {
   menu.querySelectorAll<HTMLElement>("[data-act]").forEach((b) => {
     b.onclick = () => {
       closePops();
-      openSaveConvert(io);
+      openSaveAs();
     };
   });
   return menu;
@@ -2726,10 +2764,10 @@ function bindGlobal() {
     $("url-modal").classList.add("hidden");
     tree.focus();
   };
-  $("url-confirm").addEventListener("click", () => {
+  $("url-confirm").addEventListener("click", async () => {
     const url = $<HTMLInputElement>("url-input").value.trim();
     $("url-modal").classList.add("hidden");
-    if (url) void openFromUrl(io, openText, url);
+    if (url && (await confirmDropRawEdit())) void openFromUrl(io, openText, url);
   });
   $("url-cancel").addEventListener("click", closeUrlModal);
   $("url-browse").addEventListener("click", () => {
