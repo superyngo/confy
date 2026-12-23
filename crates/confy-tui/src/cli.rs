@@ -208,11 +208,22 @@ fn open_url(url: &str, fmt_override: Option<&str>, lang: Lang) -> Result<(PathBu
         typed
     });
     let fmt = resolve_format(fmt_override, &path, lang)?;
+    // Ask before the download, so a "no" costs nothing.
+    if path.exists() {
+        confirm_or_bail(
+            lang,
+            "cli.convert.overwrite",
+            "cli.url.non-interactive",
+            &path,
+        )?;
+    }
     let body = ureq::get(url)
         .call()
         .map_err(|e| anyhow::anyhow!("{url}: {e}"))?
         .into_string()
         .map_err(|e| anyhow::anyhow!("{url}: {e}"))?;
+    // An HTML error page or a wrong extension must not land on disk.
+    check_parses(&body, fmt).map_err(|e| anyhow::anyhow!("{url}: {e}"))?;
     std::fs::write(&path, &body).map_err(|e| {
         anyhow::anyhow!(
             "{}",
@@ -224,6 +235,13 @@ fn open_url(url: &str, fmt_override: Option<&str>, lang: Lang) -> Result<(PathBu
         )
     })?;
     Ok((path, fmt))
+}
+
+/// Would `load_document` accept `body` as `fmt`? (A leading BOM is fine there.)
+fn check_parses(body: &str, fmt: DocFormat) -> Result<()> {
+    let text = body.strip_prefix(crate::UTF8_BOM).unwrap_or(body);
+    crate::model::any_doc::AnyDocument::from_str_as(text, fmt)?;
+    Ok(())
 }
 
 pub fn run() -> Result<()> {
@@ -383,6 +401,15 @@ mod tests {
                 "{fmt:?} seed should be empty"
             );
         }
+    }
+
+    #[test]
+    fn fetched_body_must_parse_before_it_is_written() {
+        assert!(super::check_parses("a = 1\n", DocFormat::Toml).is_ok());
+        assert!(super::check_parses("\u{feff}{\"a\": 1}", DocFormat::Json).is_ok());
+        let html = "<!doctype html><title>404</title>";
+        assert!(super::check_parses(html, DocFormat::Toml).is_err());
+        assert!(super::check_parses(html, DocFormat::Json).is_err());
     }
 
     #[test]
