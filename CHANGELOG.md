@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(cli): opening a URL no longer overwrites a local file unasked. `open_url` confirms before replacing an existing path, and parses the body before writing it (audit M3, B22)
 - fix(web): Save As and Convert reopen the file in the format they wrote. A name such as `foo.conf` no longer makes the web app fall back to TOML and stay on the old document while reporting success; a convert path gains the target's extension (audit H11, B17)
 - fix(web): unapplied Raw text is saved with its file and never written over another. Every save route (Save, Save As / Convert, native menu) applies a dirty Raw buffer first and stops if that fails; opening another document asks before discarding it and leaves Raw write mode, so the old text can no longer be saved over the new file (audit C1 and H10, B3 and B16)
+- docs: close step 1 of the 2026-12-23 audit in the backlog. B3, B9, B11, B12, B14–B17, B22 and B23 move to Done as `D36`–`D45`, each with its closing commit
 
 ### 2026-12-17
 
