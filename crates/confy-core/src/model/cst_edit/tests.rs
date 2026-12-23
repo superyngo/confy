@@ -2187,6 +2187,70 @@ fn remark_roundtrips() {
     assert_eq!(d.serialize(), "port = 8080\n");
 }
 
+/// Comment out the row at `path`, then bring it back through its comment.
+fn assert_remark_there_and_back(src: &str, path: &[&str], commented: &str) {
+    let mut d = doc(src);
+    let path = path.iter().map(|k| Seg::Key((*k).into())).collect();
+    d.apply(Mutation::Remark { path }).unwrap();
+    assert_eq!(d.serialize(), commented);
+    let tree = d.project();
+    let mut nodes = vec![&tree.root];
+    let comment = loop {
+        let n = nodes.pop().expect("a comment row");
+        if matches!(n.kind, NodeKind::Comment(_)) {
+            break n.path.clone();
+        }
+        nodes.extend(&n.children);
+    };
+    d.apply(Mutation::Remark { path: comment }).unwrap();
+    assert_eq!(d.serialize(), src);
+}
+
+#[test]
+fn remark_keeps_every_line_of_an_entry() {
+    assert_remark_there_and_back(
+        "k = [\n  1, # one\n\n  2,\n] # tail\nz = 1\n",
+        &["k"],
+        "# k = [\n#   1, # one\n#\n#   2,\n# ] # tail\nz = 1\n",
+    );
+    assert_remark_there_and_back(
+        "k = \"\"\"\nx\n\n  y\"\"\"\nz = 1\n",
+        &["k"],
+        "# k = \"\"\"\n# x\n#\n#   y\"\"\"\nz = 1\n",
+    );
+    assert_remark_there_and_back(
+        "[t]\n  k = [\n    1,\n  ]\n  z = 1\n",
+        &["t", "k"],
+        "[t]\n  # k = [\n#     1,\n#   ]\n  z = 1\n",
+    );
+    // No final newline: none is added.
+    assert_remark_there_and_back("k = [\n  1,\n]", &["k"], "# k = [\n#   1,\n# ]");
+}
+
+#[test]
+fn remark_keeps_every_line_of_a_dotted_table() {
+    assert_remark_there_and_back(
+        "a.x = [\n  1,\n]\na.y = 2\nz = 1\n",
+        &["a"],
+        "# a.x = [\n#   1,\n# ]\n# a.y = 2\nz = 1\n",
+    );
+    assert_remark_there_and_back(
+        "[t]\n  a.x = 1\n  a.y = 2\n",
+        &["t", "a"],
+        "[t]\n  # a.x = 1\n  # a.y = 2\n",
+    );
+}
+
+#[test]
+fn remark_keeps_crlf_line_ends() {
+    assert_remark_there_and_back(
+        "k = [\r\n  1,\r\n]\r\nz = 1\r\n",
+        &["k"],
+        "# k = [\r\n#   1,\r\n# ]\r\nz = 1\r\n",
+    );
+    assert_remark_there_and_back("[t]\r\nk = 1\r\n", &["t"], "# [t]\r\n# k = 1\r\n");
+}
+
 #[test]
 fn move_reorders_within_scope() {
     let mut d = doc("a = 1\nb = 2\nc = 3\n");

@@ -1251,16 +1251,13 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
         }
     };
     match target {
-        // Comment out a single entry line.
+        // Comment out a single entry, line by line.
         Target::Entry(entry) => {
             let parent = entry.parent().ok_or(MutateError::NotFound)?;
             if parent.kind() != SyntaxKind::ROOT {
                 return Err(MutateError::Unsupported);
             }
-            let comment = format!("# {entry}");
-            let tok = first_comment_token(&comment)?;
-            let i = entry.index();
-            parent.splice_children(i..i + 1, vec![NodeOrToken::Token(tok)]);
+            comment_out_lines(&parent, entry.index(), entry.index() + 1);
             Ok(())
         }
         // An array element on its own line inside a multiline array. TOML
@@ -1303,7 +1300,9 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
                         let s = s.strip_prefix('#').unwrap_or(s);
                         let s = s.strip_prefix(' ').unwrap_or(s);
                         stripped.push_str(s);
-                        stripped.push('\n');
+                    } else {
+                        // The file's own line ends and indents.
+                        stripped.push_str(t.text());
                     }
                 }
             }
@@ -1349,12 +1348,9 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
         match s {
             MemberSpan::Entry(entry) => {
                 let parent = entry.parent().ok_or(MutateError::NotFound)?;
-                let comment = format!("# {entry}");
-                let tok = first_comment_token(&comment)?;
-                let i = entry.index();
-                parent.splice_children(i..i + 1, vec![NodeOrToken::Token(tok)]);
+                comment_out_lines(&parent, entry.index(), end);
             }
-            MemberSpan::Section(header) => comment_out_section(tree, header.index(), end)?,
+            MemberSpan::Section(header) => comment_out_lines(tree, header.index(), end),
         }
     }
     Ok(())
@@ -1362,8 +1358,8 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
 
 /// Comment out ROOT-children `i..end` line by line: `# `-prefix each source
 /// line, reparse as COMMENT tokens, and splice them back in place. Shared by
-/// the `Target::Header`/`AotEntry` remark arm and `remark_table_spans`.
-fn comment_out_section(tree: &SyntaxNode, i: usize, end: usize) -> Result<(), MutateError> {
+/// the `Target::Entry` remark arm and `remark_table_spans`.
+fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize) {
     let els: Vec<_> = tree.children_with_tokens().collect();
     let raw: String = els[i..end]
         .iter()
@@ -1384,7 +1380,8 @@ fn comment_out_section(tree: &SyntaxNode, i: usize, end: usize) -> Result<(), Mu
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let frag = taplo::parser::parse(&format!("{commented}\n"))
+    let newline = &raw[body.len()..];
+    let frag = taplo::parser::parse(&format!("{commented}{newline}"))
         .into_syntax()
         .clone_for_update();
     let new_els: Vec<_> = frag.children_with_tokens().collect();
@@ -1392,20 +1389,6 @@ fn comment_out_section(tree: &SyntaxNode, i: usize, end: usize) -> Result<(), Mu
         e.detach();
     }
     tree.splice_children(i..end, new_els);
-    Ok(())
-}
-
-/// Build a single `COMMENT` token from `text` (a `# …` line).
-pub(crate) fn first_comment_token(text: &str) -> Result<SyntaxToken, MutateError> {
-    let frag = taplo::parser::parse(&format!("{text}\n"))
-        .into_syntax()
-        .clone_for_update();
-    let tok = frag
-        .children_with_tokens()
-        .find_map(|c| c.into_token().filter(|t| t.kind() == SyntaxKind::COMMENT))
-        .ok_or_else(|| MutateError::Fragment("not a comment".into()))?;
-    tok.detach();
-    Ok(tok)
 }
 
 /// Rewrite one byte span of an `ARRAY`'s own source and splice the reparsed

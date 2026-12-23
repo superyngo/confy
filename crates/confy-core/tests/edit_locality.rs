@@ -132,17 +132,6 @@ fn random_edits(format: DocFormat, seed: u64) {
             if n.path.is_empty() || is_comment(n) {
                 continue;
             }
-            // Known: a TOML entry over several lines keeps only its first (B53).
-            fn is_long(doc: &AnyDocument, n: &Node) -> bool {
-                match n.format {
-                    Format::Dotted => n.children.iter().any(|c| is_long(doc, c)),
-                    Format::Scope | Format::Plain => false,
-                    _ => doc.serialize_fragment(&n.path).trim_end().contains('\n'),
-                }
-            }
-            if format == Toml && is_long(&doc, n) {
-                continue;
-            }
             picked = Some(n.path.clone());
             Mutation::Remark {
                 path: n.path.clone(),
