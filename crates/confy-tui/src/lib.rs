@@ -54,6 +54,8 @@ pub fn load_document(path: &Path, format: DocFormat) -> anyhow::Result<LoadedDoc
 /// carried over to the temp file before the rename.
 pub fn write_document(path: &Path, text: &str, bom: bool) -> std::io::Result<()> {
     use std::io::Write;
+    // The rename below would replace a symlink itself, so aim at its target.
+    let path = &link_target(path);
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
     let mut tmp = tempfile::Builder::new()
         .prefix(".confy-")
@@ -70,6 +72,19 @@ pub fn write_document(path: &Path, text: &str, bom: bool) -> std::io::Result<()>
     }
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
+}
+
+/// Follow `path` through any symlinks to the file they name, which need not
+/// exist (so not `canonicalize`). The hop limit only guards against a cycle.
+fn link_target(path: &Path) -> std::path::PathBuf {
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        let Ok(next) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(next);
+    }
+    path
 }
 
 #[cfg(test)]
@@ -164,5 +179,35 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, vec![std::ffi::OsString::from("c.toml")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_document_saves_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("dotfiles");
+        std::fs::create_dir(&sub).unwrap();
+        let real = sub.join("real.toml");
+        std::fs::write(&real, "a = 1\n").unwrap();
+        // A chain of two relative links, then a link whose target is missing.
+        let mid = dir.path().join("mid.toml");
+        let link = dir.path().join("link.toml");
+        let dangling = dir.path().join("new.toml");
+        symlink("dotfiles/real.toml", &mid).unwrap();
+        symlink("mid.toml", &link).unwrap();
+        symlink("dotfiles/created.toml", &dangling).unwrap();
+
+        write_document(&link, "a = 2\n", false).unwrap();
+        write_document(&dangling, "b = 1\n", false).unwrap();
+
+        for l in [&mid, &link, &dangling] {
+            assert!(l.symlink_metadata().unwrap().is_symlink(), "{l:?} replaced");
+        }
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "a = 2\n");
+        assert_eq!(
+            std::fs::read_to_string(sub.join("created.toml")).unwrap(),
+            "b = 1\n"
+        );
     }
 }

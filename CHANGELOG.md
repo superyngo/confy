@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(paste): a collision answer keeps the original paste target. `PromptKind::Collision` carries the `Target`, so Overwrite and Rename no longer land at the cursor row (audit H3, B9)
 - fix(yaml): style and notation switches keep the trailing comment. `splice_value_text` no longer swallows the spacing before `#`; for `|` / `>` the comment moves to the header line, and back out again on the way to a quoted form (audit H5, B11)
 - fix(nudge): stepping a number keeps a quoted key's quotes. `Session::nudge` builds its fragment from `Node.key_literal`, so YAML keys are no longer rewritten and TOML no longer refuses the step (audit M4, B23)
+- fix(tui): saving through a symlink keeps the link. `write_document` resolves the link before its temp-file rename, so the target is updated instead of the link being replaced; Convert shares the path (audit H6, B12)
 
 ### 2026-12-17
 
