@@ -2341,7 +2341,8 @@ impl Session {
                 }
                 false // not quit
             }
-            Mode::Prompt(PromptKind::Collision { key: _ }) => {
+            Mode::Prompt(PromptKind::Collision { target, .. }) => {
+                let target = target.clone();
                 let oc = match c {
                     'o' => OnCollision::Overwrite,
                     'r' => OnCollision::Rename,
@@ -2361,21 +2362,6 @@ impl Session {
                         return false;
                     }
                 };
-                let cursor_row = match self.cursor_row() {
-                    Some(r) => r,
-                    None => {
-                        self.mode = Mode::Normal;
-                        return false;
-                    }
-                };
-                let expanded = self.expanded.contains(&cursor_row.path);
-                let sibling_index = self.true_sibling_index(&cursor_row.path);
-                let target = crate::session::insertion::resolve_target(
-                    &cursor_row.path,
-                    cursor_row.is_branch,
-                    expanded,
-                    sibling_index,
-                );
                 self.mode = Mode::Normal;
                 self.do_paste(
                     Clipboard {

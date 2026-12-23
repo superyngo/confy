@@ -210,6 +210,9 @@ pub struct SchemaEnumState {
 pub enum PromptKind {
     Collision {
         key: String,
+        /// Where the paste was aimed when it collided; the answer re-runs it
+        /// there, not at the cursor row.
+        target: Target,
     },
     ConfirmQuit,
     TypeChange {

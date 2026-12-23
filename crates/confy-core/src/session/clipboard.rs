@@ -330,7 +330,7 @@ impl Session {
                     Ok(t) => text = t,
                     Err(MutateError::Collision(key)) => {
                         self.clipboard = Some(rebuild(is_cut, &node_entries, &comment_entries));
-                        self.mode = Mode::Prompt(PromptKind::Collision { key });
+                        self.mode = Mode::Prompt(PromptKind::Collision { key, target });
                         return;
                     }
                     Err(e) => {
@@ -396,7 +396,7 @@ impl Session {
                         self.on_mutation_success(None, text);
                         self.clipboard =
                             Some(rebuild(is_cut, &node_entries[i..], &comment_entries));
-                        self.mode = Mode::Prompt(PromptKind::Collision { key });
+                        self.mode = Mode::Prompt(PromptKind::Collision { key, target });
                         return;
                     }
                     Err(e) => {

@@ -630,7 +630,7 @@ fn variant_name(intent: &Intent) -> String {
 /// identical prose. The y/n or o/r/c key legend stays host-side (Task 8).
 pub fn prompt_question(lang: Lang, pk: &PromptKind) -> String {
     match pk {
-        PromptKind::Collision { key } => tr_args(lang, "core.prompt.collision", &[key]),
+        PromptKind::Collision { key, .. } => tr_args(lang, "core.prompt.collision", &[key]),
         PromptKind::ConfirmQuit => tr_args(lang, "core.prompt.confirm-quit", &[]),
         PromptKind::TypeChange { from, to, note } => {
             let q = tr_args(lang, "core.prompt.type-change", &[from, to]);

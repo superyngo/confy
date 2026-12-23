@@ -4645,3 +4645,48 @@ fn the_action_menu_on_the_root_offers_only_the_document_item() {
         .collect();
     assert_eq!(enabled, vec!["Edit whole file"]);
 }
+
+// ---- Collision prompt keeps the paste target ----
+//
+// The prompt used to carry only the colliding key and re-resolve the target
+// from the cursor row, so an answer landed wherever the cursor happened to be.
+fn collide_into_t(answer: char) -> String {
+    use confy_core::model::document::OnCollision;
+    use confy_core::session::state::Clipboard;
+    let mut s = toml_session("x = 1\n[t]\nx = 99\n[u]\nz = 0\n");
+    let target = s
+        .slot_target(PasteSlot::Into(vec![Seg::Key("t".into())]))
+        .unwrap();
+    // The cursor stays on the top-level `x`: its own scope is the root.
+    s.do_paste(
+        Clipboard {
+            fragments: vec!["x = 1\n".to_string()],
+            cut: false,
+            sources: vec![vec![Seg::Key("x".into())]],
+        },
+        target,
+        OnCollision::Cancel,
+        false,
+    );
+    assert!(matches!(s.mode, Mode::Prompt(PromptKind::Collision { .. })));
+    s.dispatch(Intent::PromptKey(answer));
+    s.serialize().unwrap()
+}
+
+#[test]
+fn collision_overwrite_lands_on_the_original_target() {
+    assert_eq!(collide_into_t('o'), "x = 1\n[t]\nx = 1\n[u]\nz = 0\n");
+}
+
+#[test]
+fn collision_rename_lands_on_the_original_target() {
+    let out = collide_into_t('r');
+    let (root, rest) = out.split_once("[t]").unwrap();
+    let (t, _) = rest.split_once("[u]").unwrap();
+    assert_eq!(root, "x = 1\n", "root scope must be untouched: {out}");
+    assert_eq!(
+        t.matches("= 1\n").count(),
+        1,
+        "renamed copy goes in [t]: {out}"
+    );
+}
