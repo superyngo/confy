@@ -2204,3 +2204,62 @@ fn set_trailing_blank_lines_rejects_a_flow_member() {
         "a flow member must reject as Unsupported: {r:?}"
     );
 }
+
+// A trailing comment is not part of the scalar: style and notation switches
+// must leave it, and its spacing, alone.
+#[test]
+fn convert_scalar_keeps_trailing_comment() {
+    use KindTarget as KT;
+    let cases = [
+        ("h: x  # bind\n", KT::StringDouble, "h: \"x\"  # bind\n"),
+        ("h: x  # bind\n", KT::StringSingle, "h: 'x'  # bind\n"),
+        ("h: 'x' # bind\n", KT::StringPlain, "h: x # bind\n"),
+        ("h: 255  # keep\n", KT::IntOctal, "h: 0o377  # keep\n"),
+        ("h: 0xff  # keep\n", KT::IntDecimal, "h: 255  # keep\n"),
+        (
+            "h: 1500.0  # keep\n",
+            KT::FloatExponent,
+            "h: 1.5e3  # keep\n",
+        ),
+        // No newline at EOF, and no comment at all.
+        ("h: x  # bind", KT::StringDouble, "h: \"x\"  # bind"),
+        ("h: x\n", KT::StringDouble, "h: \"x\"\n"),
+        // Block forms hold the comment on the header line, both ways.
+        (
+            "h: x  # bind\nk: 1\n",
+            KT::StringFolded,
+            "h: >  # bind\n  x\nk: 1\n",
+        ),
+        ("h: 'x' # bind", KT::StringLiteralBlock, "h: | # bind\n  x"),
+        (
+            "h: |  # bind\n  x\nk: 1\n",
+            KT::StringDouble,
+            "h: \"x\"  # bind\nk: 1\n",
+        ),
+        (
+            "h: |  # bind\n  x\nk: 1\n",
+            KT::StringFolded,
+            "h: >  # bind\n  x\nk: 1\n",
+        ),
+        ("h: |\n  x\nk: 1\n", KT::StringDouble, "h: \"x\"\nk: 1\n"),
+    ];
+    for (src, target, want) in cases {
+        let out = convert(src, vec![Seg::Key("h".into())], target)
+            .unwrap_or_else(|e| panic!("{src:?}: {e:?}"));
+        assert_eq!(out, want, "from {src:?}");
+    }
+    let out = convert(
+        "l:\n  - x  # c\n",
+        vec![Seg::Key("l".into()), Seg::Index(0)],
+        KT::StringDouble,
+    )
+    .unwrap();
+    assert_eq!(out, "l:\n  - \"x\"  # c\n");
+    let out = convert(
+        "m: {a: x , b: 2}  # c\n",
+        vec![Seg::Key("m".into()), Seg::Key("a".into())],
+        KT::StringDouble,
+    )
+    .unwrap();
+    assert_eq!(out, "m: {a: \"x\" , b: 2}  # c\n");
+}

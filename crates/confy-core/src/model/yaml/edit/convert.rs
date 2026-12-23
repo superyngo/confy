@@ -97,9 +97,34 @@ pub(crate) fn splice_value_text(
     // new value text with a single trailing `\n`, but the replaced range may or
     // may not already include the newline.
     let old = &full[start..end];
-    let trailing = if old.ends_with('\n') { "\n" } else { "" };
-    let new_value_text = format!("{}{}", new_value_text.trim_end_matches('\n'), trailing);
-    let new_doc = format!("{}{}{}", &full[..start], new_value_text, &full[end..]);
+    let newline = if old.ends_with('\n') { "\n" } else { "" };
+    // `tail` is the spacing and `#` comment after the scalar. The parser puts
+    // the spacing inside the value node, and a block scalar's comment on its
+    // header line; `resume` is where the untouched text continues.
+    let header = value
+        .descendants_with_tokens()
+        .filter_map(|el| el.into_token())
+        .find(|t| t.kind() == SyntaxKind::BLOCK_HEADER);
+    let (tail, resume) = if let Some(header) = header {
+        let line = old.lines().next().unwrap_or("");
+        (line[header.text().len()..].to_string(), end)
+    } else {
+        let spacing = &old[old.trim_end().len()..];
+        let line_end = full[end..].find('\n').map_or(full.len(), |i| end + i);
+        let rest = &full[end..line_end];
+        if !spacing.contains('\n') && rest.trim_start().starts_with('#') {
+            (format!("{spacing}{rest}"), line_end)
+        } else {
+            (spacing.trim_end_matches('\n').to_string(), end)
+        }
+    };
+    let new_value = new_value_text.trim_end_matches('\n');
+    let new_value = match new_value.split_once('\n') {
+        // Block scalar: a comment is only legal on the header line.
+        Some((head, body)) => format!("{head}{}\n{body}", tail.trim_end()),
+        None => format!("{new_value}{tail}"),
+    };
+    let new_doc = format!("{}{new_value}{newline}{}", &full[..start], &full[resume..]);
     commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
@@ -467,7 +492,8 @@ pub(crate) fn decode_string_value(value: &SyntaxNode) -> Result<String, MutateEr
                 .unwrap_or(text);
             decode_double(inner)
         }
-        _ => text.to_string(),
+        // Inside a flow collection the PLAIN token runs up to the `,`.
+        _ => text.trim_end().to_string(),
     })
 }
 
