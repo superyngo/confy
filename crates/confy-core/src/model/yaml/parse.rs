@@ -21,14 +21,23 @@ pub(crate) type Lexeme = (SyntaxKind, String);
 
 /// Parse `src` into a lossless green tree, or `Err(message)`.
 pub(crate) fn parse(src: &str) -> Result<GreenNode, String> {
+    parse_file(src).map_err(|(_, message)| message)
+}
+
+/// [`parse`], with the 1-based line of the problem in the error.
+pub(crate) fn parse_file(src: &str) -> Result<GreenNode, (usize, String)> {
     let tokens = lex(src);
     // Multi-document files are out of subset (v1): reject at load.
-    let doc_markers = tokens
+    let second_marker = tokens
         .iter()
-        .filter(|(k, t)| *k == SyntaxKind::DOC_MARKER && t == "---")
-        .count();
-    if doc_markers > 1 {
-        return Err("multi-document YAML is not supported (found multiple `---`)".into());
+        .enumerate()
+        .filter(|(_, (k, t))| *k == SyntaxKind::DOC_MARKER && t == "---")
+        .nth(1);
+    if let Some((at, _)) = second_marker {
+        return Err((
+            line_of(&tokens, at),
+            "multi-document YAML is not supported (found multiple `---`)".into(),
+        ));
     }
     let mut p = Parser {
         tokens,
@@ -53,7 +62,8 @@ pub(crate) fn parse(src: &str) -> Result<GreenNode, String> {
     p.skip_trivia_lines();
     if p.error.is_none() && p.pos < p.tokens.len() {
         let (k, t) = &p.tokens[p.pos];
-        p.error = Some(format!("unconsumed `{t}` ({k:?}) at top level"));
+        let message = format!("unconsumed `{t}` ({k:?}) at top level");
+        p.fail(message);
     }
     // Drain anything left so the tree is still lossless even on error.
     while p.pos < p.tokens.len() {
@@ -64,6 +74,12 @@ pub(crate) fn parse(src: &str) -> Result<GreenNode, String> {
         Some(e) => Err(e),
         None => Ok(p.builder.finish()),
     }
+}
+
+/// The 1-based line token `at` is on.
+fn line_of(tokens: &[Lexeme], at: usize) -> usize {
+    let ends = |(k, _): &&Lexeme| *k == SyntaxKind::NEWLINE;
+    1 + tokens[..at].iter().filter(ends).count()
 }
 
 struct LineInfo {
@@ -77,20 +93,38 @@ struct Parser {
     tokens: Vec<Lexeme>,
     pos: usize,
     builder: GreenNodeBuilder<'static>,
-    error: Option<String>,
+    /// The first problem met, with its 1-based line.
+    error: Option<(usize, String)>,
     /// Current container nesting (block + flow); capped at `MAX_NESTING_DEPTH`.
     depth: usize,
 }
 
 impl Parser {
+    /// Record `message` for the current line, unless there is a problem already.
+    fn fail(&mut self, message: String) {
+        if self.error.is_none() {
+            self.error = Some((line_of(&self.tokens, self.pos), message));
+        }
+    }
+    /// Refuse the value that starts at token `from`: read on, it would lose
+    /// everything after its first scalar.
+    fn fail_value(&mut self, from: usize) {
+        let text: String = self.tokens[from..]
+            .iter()
+            .take_while(|(k, _)| !matches!(k, SyntaxKind::NEWLINE | SyntaxKind::COMMENT))
+            .map(|(_, t)| t.as_str())
+            .collect();
+        self.fail(format!(
+            "`{}` is not a valid value: put it in quotes",
+            text.trim_end()
+        ));
+    }
     /// Enter one nesting level. On overflow records the error and drains every
     /// remaining token so all enclosing loops terminate; returns `false` so the
     /// caller skips its recursion.
     fn enter(&mut self) -> bool {
         if self.depth >= crate::model::MAX_NESTING_DEPTH {
-            if self.error.is_none() {
-                self.error = Some(crate::model::nesting_error());
-            }
+            self.fail(crate::model::nesting_error());
             while self.pos < self.tokens.len() {
                 self.bump();
             }
@@ -306,8 +340,8 @@ impl Parser {
             Some(SyntaxKind::PLAIN | SyntaxKind::SINGLE | SyntaxKind::DOUBLE)
         ) {
             self.bump();
-        } else if self.error.is_none() {
-            self.error = Some(format!("expected a mapping key, found {:?}", self.at()));
+        } else {
+            self.fail(format!("expected a mapping key, found {:?}", self.at()));
         }
         self.builder.finish_node(); // KEY
         while self.at() == Some(SyntaxKind::WHITESPACE) {
@@ -315,8 +349,8 @@ impl Parser {
         }
         if self.at() == Some(SyntaxKind::COLON) {
             self.bump();
-        } else if self.error.is_none() {
-            self.error = Some(format!("expected `:`, found {:?}", self.at()));
+        } else {
+            self.fail(format!("expected `:`, found {:?}", self.at()));
         }
         self.parse_value(indent);
         self.builder.finish_node(); // MAP_ENTRY
@@ -462,7 +496,21 @@ impl Parser {
         }
     }
 
+    /// One scalar, up to the end of the line. Anything after it is not YAML.
     fn parse_scalar_value(&mut self) {
+        let from = self.pos;
+        let mut to = from + usize::from(self.at().is_some_and(is_scalar));
+        while self.get(to) == Some(SyntaxKind::WHITESPACE) {
+            to += 1;
+        }
+        if to == from
+            || !matches!(
+                self.get(to),
+                None | Some(SyntaxKind::NEWLINE | SyntaxKind::COMMENT)
+            )
+        {
+            self.fail_value(from);
+        }
         self.builder.start_node(SyntaxKind::VALUE.into());
         self.builder.start_node(SyntaxKind::SCALAR.into());
         while !matches!(
@@ -522,42 +570,19 @@ impl Parser {
 
     fn parse_flow_or_opaque(&mut self, single_line_kind: SyntaxKind) {
         // In subset only if the matching close comes before any NEWLINE *and* the
-        // span holds no out-of-subset token. `parse_flow_*_body` has no case for
-        // an anchor/alias/tag/merge, so those used to float as bare tokens the
-        // projection never mapped to a node: `[ &a 1, 2 ]` showed a plain `1`
-        // (anchor invisible) and `[ *a, 2 ]` showed a *single* element `2` (the
-        // alias gone and every later ordinal shifted). Fencing the whole
+        // span holds nothing `parse_flow_*_body` has no node for (an anchor, an
+        // alias, a tag, a merge key, a `[k: v]` pair). Those used to float as bare
+        // tokens the projection never mapped to a node: `[ &a 1, 2 ]` showed a
+        // plain `1` (anchor invisible) and `[ *a, 2 ]` showed a *single* element
+        // `2` (the alias gone and every later ordinal shifted). Fencing the whole
         // collection opaque keeps it displayed, copyable and read-only instead —
         // the same call the block level already makes for an anchored value.
-        let mut j = self.pos;
-        let mut depth = 0i32;
-        let mut saw_newline = false;
-        let mut saw_out_of_subset = false;
-        let in_subset = loop {
-            match self.get(j) {
-                None => break false,
-                Some(SyntaxKind::NEWLINE) => {
-                    saw_newline = true;
-                    j += 1;
-                }
-                Some(SyntaxKind::L_BRACE | SyntaxKind::L_BRACK) => {
-                    depth += 1;
-                    j += 1;
-                }
-                Some(SyntaxKind::R_BRACE | SyntaxKind::R_BRACK) => {
-                    depth -= 1;
-                    j += 1;
-                    if depth == 0 {
-                        break !saw_newline && !saw_out_of_subset;
-                    }
-                }
-                Some(
-                    SyntaxKind::ANCHOR | SyntaxKind::ALIAS | SyntaxKind::TAG | SyntaxKind::MERGE,
-                ) => {
-                    saw_out_of_subset = true;
-                    j += 1;
-                }
-                _ => j += 1,
+        let in_subset = match flow_shape(&self.tokens[self.pos..]) {
+            FlowShape::Modelled => true,
+            FlowShape::Opaque => false,
+            FlowShape::Invalid => {
+                self.fail_value(self.pos);
+                false
             }
         };
         self.builder.start_node(SyntaxKind::VALUE.into());
@@ -691,6 +716,78 @@ impl Parser {
     }
 }
 
+fn is_scalar(kind: SyntaxKind) -> bool {
+    use SyntaxKind::{DOUBLE, PLAIN, SINGLE};
+    matches!(kind, PLAIN | SINGLE | DOUBLE)
+}
+
+enum FlowShape {
+    Modelled,
+    /// Valid YAML, or spread over several lines: shown, but read-only.
+    Opaque,
+    Invalid,
+}
+
+/// What `parse_flow_or_opaque` makes of the flow collection `tokens` open with.
+fn flow_shape(tokens: &[Lexeme]) -> FlowShape {
+    use SyntaxKind::*;
+    #[derive(PartialEq)]
+    enum At {
+        Start,
+        Key,
+        Value,
+        Done,
+    }
+    let mut open: Vec<(SyntaxKind, At)> = Vec::new();
+    let (mut multi_line, mut opaque, mut invalid) = (false, false, false);
+    for (kind, _) in tokens {
+        let Some((close, at)) = open.last_mut() else {
+            // The first token is the opening bracket.
+            open.push((if *kind == L_BRACE { R_BRACE } else { R_BRACK }, At::Start));
+            continue;
+        };
+        let in_map = *close == R_BRACE;
+        match kind {
+            NEWLINE => multi_line = true,
+            COMMENT => {}
+            ANCHOR | ALIAS | TAG | MERGE => opaque = true,
+            WHITESPACE => {}
+            COMMA => *at = At::Start,
+            COLON => {
+                // A `k: v` pair in a list, or a key that is not a scalar.
+                opaque |= !in_map || *at == At::Start;
+                invalid |= *at == At::Value || in_map && *at == At::Done;
+                *at = At::Value;
+            }
+            L_BRACE | L_BRACK | PLAIN | SINGLE | DOUBLE => {
+                invalid |= matches!(at, At::Key | At::Done);
+                opaque |= in_map && *at == At::Start && !is_scalar(*kind);
+                let is_key = in_map && *at == At::Start;
+                *at = if is_key { At::Key } else { At::Done };
+                if !is_scalar(*kind) {
+                    open.push((if *kind == L_BRACE { R_BRACE } else { R_BRACK }, At::Start));
+                }
+            }
+            R_BRACE | R_BRACK => {
+                invalid |= kind != close;
+                open.pop();
+                if open.is_empty() {
+                    return match (multi_line || opaque, invalid) {
+                        // Several lines, or an anchor: too little is known to
+                        // call it invalid.
+                        (true, _) => FlowShape::Opaque,
+                        (_, true) => FlowShape::Invalid,
+                        _ => FlowShape::Modelled,
+                    };
+                }
+            }
+            _ => invalid = true,
+        }
+    }
+    // Never closed.
+    FlowShape::Invalid
+}
+
 /// Tokenize losslessly: every byte of `src` lands in exactly one lexeme, so
 /// `lex(src).map(|(_, t)| t).concat() == src`.
 pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
@@ -701,10 +798,15 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
     let mut out: Vec<Lexeme> = Vec::new();
     // `node_start`: we are at a position where a fresh node value may begin
     // (line content start, or just after `- ` / `: `). Controls whether `-`,
-    // `|`/`>`, `{`/`[`, `&*!`, `<<`, `---` are structural vs plain text.
+    // `|`/`>`, `{`/`[`, `&*!`, `<<` are structural vs plain text.
     let mut node_start = true;
     let mut line_start = true;
     let mut flow_depth = 0i32;
+    // Where this line begins, and the column of its last key or dash: a block
+    // scalar runs while its lines are indented past that column.
+    let mut line_at = 0;
+    let mut parent_col = 0;
+    let mut in_block_scalar = false;
 
     let push = |out: &mut Vec<Lexeme>, k: SyntaxKind, s: &str| out.push((k, s.to_string()));
 
@@ -716,6 +818,10 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         if c == b'\n' {
             i += 1;
             push(&mut out, NEWLINE, &src[start..i]);
+            if std::mem::take(&mut in_block_scalar) {
+                i = lex_block_scalar(src, i, parent_col, &mut out);
+            }
+            line_at = i;
             line_start = true;
             node_start = true;
             continue;
@@ -723,6 +829,10 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         if c == b'\r' {
             i += if b.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
             push(&mut out, NEWLINE, &src[start..i]);
+            if std::mem::take(&mut in_block_scalar) {
+                i = lex_block_scalar(src, i, parent_col, &mut out);
+            }
+            line_at = i;
             line_start = true;
             node_start = true;
             continue;
@@ -763,10 +873,8 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         }
 
         if node_start {
-            // document markers
-            if (c == b'-' && src[i..].starts_with("---"))
-                || (c == b'.' && src[i..].starts_with("..."))
-            {
+            // document markers, at column 0 only
+            if i == line_at && (src[i..].starts_with("---") || src[i..].starts_with("...")) {
                 let rest = &src[i + 3..];
                 if rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r']) {
                     i += 3;
@@ -784,6 +892,7 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                 ) {
                     i += 1;
                     push(&mut out, DASH, &src[start..i]);
+                    parent_col = start - line_at;
                     // node_start stays true: `- - x`, `- key: v`
                     continue;
                 }
@@ -801,6 +910,7 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                 if k >= n || b[k] == b'\n' || b[k] == b'\r' || b[k] == b'#' {
                     i = j;
                     push(&mut out, BLOCK_HEADER, &src[start..i]);
+                    in_block_scalar = flow_depth == 0;
                     node_start = false;
                     continue;
                 }
@@ -808,7 +918,10 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
             // out-of-subset triggers
             if c == b'&' || c == b'*' || c == b'!' {
                 i += 1;
-                while i < n && !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
+                while i < n
+                    && !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r')
+                    && !(flow_depth > 0 && matches!(b[i], b',' | b'[' | b']' | b'{' | b'}'))
+                {
                     i += 1;
                 }
                 let kind = match c {
@@ -817,10 +930,11 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                     _ => TAG,
                 };
                 push(&mut out, kind, &src[start..i]);
-                node_start = false;
+                // The node an anchor or tag is on starts after it.
+                node_start = kind != ALIAS;
                 continue;
             }
-            if c == b'<' && src[i..].starts_with("<<") {
+            if is_merge_key(&src[i..]) {
                 i += 2;
                 push(&mut out, MERGE, &src[start..i]);
                 node_start = false;
@@ -874,7 +988,9 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                 next,
                 None | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
             ) || (flow_depth > 0
-                && matches!(next, Some(b',') | Some(b'}') | Some(b']')));
+                && matches!(next, Some(b',') | Some(b'}') | Some(b']')))
+                // JSON style: `{"a":1}`
+                || (flow_depth > 0 && matches!(out.last(), Some((SINGLE | DOUBLE, _))));
             if is_colon {
                 i += 1;
                 push(&mut out, COLON, &src[start..i]);
@@ -883,7 +999,12 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
             }
         }
 
-        // single / double quoted
+        if node_start && flow_depth == 0 {
+            parent_col = start - line_at;
+        }
+
+        // single / double quoted (an unterminated one is an ERROR)
+        let mut closed = false;
         if c == b'\'' {
             i += 1;
             while i < n {
@@ -892,6 +1013,7 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                         i += 2; // escaped ''
                     } else {
                         i += 1;
+                        closed = true;
                         break;
                     }
                 } else if b[i] == b'\n' || b[i] == b'\r' {
@@ -900,7 +1022,11 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                     i += 1;
                 }
             }
-            push(&mut out, SINGLE, &src[start..i]);
+            push(
+                &mut out,
+                if closed { SINGLE } else { ERROR },
+                &src[start..i],
+            );
             node_start = false;
             continue;
         }
@@ -916,13 +1042,18 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                     }
                     b'"' => {
                         i += 1;
+                        closed = true;
                         break;
                     }
                     b'\n' | b'\r' => break,
                     _ => i += 1,
                 }
             }
-            push(&mut out, DOUBLE, &src[start..i]);
+            push(
+                &mut out,
+                if closed { DOUBLE } else { ERROR },
+                &src[start..i],
+            );
             node_start = false;
             continue;
         }
@@ -981,6 +1112,42 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         node_start = false;
     }
     out
+}
+
+/// `<<` counts as a merge key only where a key can be: before a `:`.
+fn is_merge_key(src: &str) -> bool {
+    src.strip_prefix("<<")
+        .and_then(|s| s.trim_start_matches([' ', '\t']).strip_prefix(':'))
+        .is_some_and(|s| s.is_empty() || s.starts_with([' ', '\t', '\r', '\n']))
+}
+
+/// The body of a block scalar whose header line ends at `i`, as plain text: blank
+/// lines, and lines indented past `parent_col` (the rule `parse_block_scalar`
+/// goes by). Returns where the body ends.
+fn lex_block_scalar(src: &str, mut i: usize, parent_col: usize, out: &mut Vec<Lexeme>) -> usize {
+    while i < src.len() {
+        let line = &src[i..];
+        let end = line.find(['\r', '\n']).unwrap_or(line.len());
+        let indent = end - line[..end].trim_start_matches([' ', '\t']).len();
+        if indent < end && indent <= parent_col {
+            break;
+        }
+        let newline = match &line[end..] {
+            rest if rest.starts_with("\r\n") => 2,
+            rest => usize::from(!rest.is_empty()),
+        };
+        for (kind, text) in [
+            (SyntaxKind::INDENT, &line[..indent]),
+            (SyntaxKind::PLAIN, &line[indent..end]),
+            (SyntaxKind::NEWLINE, &line[end..end + newline]),
+        ] {
+            if !text.is_empty() {
+                out.push((kind, text.to_string()));
+            }
+        }
+        i += end + newline;
+    }
+    i
 }
 
 #[cfg(test)]
@@ -1127,7 +1294,6 @@ mod tests {
     #[test]
     fn roundtrips_edge_cases() {
         for src in [
-            "a: b: c\n",                   // colon in plain value
             "url: http://example.com\n",   // colon-not-indicator stays plain
             "tpl: ${{ matrix.os }}\n",     // braces mid-plain-scalar are literal
             "empty:\n",                    // implicit null value

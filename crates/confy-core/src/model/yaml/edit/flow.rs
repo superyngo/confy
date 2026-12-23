@@ -21,6 +21,27 @@ pub(crate) fn flow_map_member_texts(flow: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
+/// A member's `key: value`, spaced so that it also stands on a line of its own
+/// (`{"a":1}` needs no space after the `:`, a block entry does).
+pub(crate) fn flow_member_line(member: &SyntaxNode) -> String {
+    let text = member.text().to_string();
+    let after =
+        |t: rowan::SyntaxToken<_>| usize::from(t.text_range().end() - member.text_range().start());
+    let colon = member
+        .children_with_tokens()
+        .filter_map(|c| c.into_token())
+        .find(|t| t.kind() == SyntaxKind::COLON)
+        .map(after);
+    match colon.map(|at| text.split_at(at)) {
+        Some((key, value)) if !value.trim().is_empty() => {
+            format!("{key} {}", value.trim())
+        }
+        Some(_) => text.trim().to_string(),
+        // `{a}`: a key without a value.
+        None => format!("{}:", text.trim()),
+    }
+}
+
 /// The verbatim element texts of a FLOW_SEQ (scalar tokens + nested flow nodes).
 pub(crate) fn flow_seq_element_texts(flow: &SyntaxNode) -> Vec<String> {
     flow.children_with_tokens()
@@ -240,7 +261,7 @@ pub(crate) fn replace_flow_entry(
         return Err(MutateError::Unsupported);
     }
     // A keyed `k: v` fragment is used as-is; a bare value re-uses the member's key.
-    let new_text = if frag.contains(": ") || frag.ends_with(':') {
+    let new_text = if is_keyed_line(frag) {
         frag.to_string()
     } else {
         format!("{}: {frag}", entry_key_text(member))

@@ -3,7 +3,7 @@
 //! 2026-08-11 audit remediation).
 
 use super::block::{commit_reparse, entry_has_opaque_value, entry_indent_depth, entry_key_text};
-use super::flow::node_in_flow;
+use super::flow::{flow_member_line, node_in_flow};
 use super::resolve::resolve_in;
 use crate::model::document::MutateError;
 use crate::model::node::{NodeKind, ScalarType, Seg};
@@ -331,6 +331,13 @@ pub(crate) fn block_members_from_flow(
     coll: &SyntaxNode,
     is_map: bool,
 ) -> Result<Vec<String>, MutateError> {
+    if is_map {
+        return Ok(coll
+            .children()
+            .filter(|c| c.kind() == SyntaxKind::FLOW_ENTRY)
+            .map(|c| flow_member_line(&c))
+            .collect());
+    }
     // Re-derive the members from the flow source between the braces/brackets.
     let src = coll.text().to_string();
     let inner = src.trim();
@@ -355,14 +362,6 @@ pub(crate) fn block_members_from_flow(
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
         .collect();
-    // Sanity: map members must look keyed; seq members must not.
-    if is_map
-        && members
-            .iter()
-            .any(|m| !m.contains(": ") && !m.ends_with(':'))
-    {
-        return Err(MutateError::Unsupported);
-    }
     Ok(members)
 }
 

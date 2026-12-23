@@ -396,11 +396,7 @@ fn the_root_is_undeletable_not_missing_in_every_format() {
 /// An unterminated fragment is malformed *text*, so it must reject as
 /// `Fragment` — the variant that keeps the editor open for a retype — and
 /// never as `Illegal`, which reads as "this position is not allowed".
-///
-/// YAML is the documented exception: its subset lexer accepts these at the
-/// *document* level too, so fragment and document agree and neither is
-/// tightened alone (backlog *Watching*). It is asserted here so the day that
-/// changes, this test is what says so.
+/// The loader refuses the same text, so what opens can also be retyped.
 #[test]
 fn an_unterminated_fragment_rejects_as_fragment_not_illegal() {
     for f in ALL {
@@ -415,15 +411,17 @@ fn an_unterminated_fragment_rejects_as_fragment_not_illegal() {
                 path: vec![Seg::Key("a".into())],
                 fragment: frag.into(),
             });
-            match f {
-                DocFormat::Toml | DocFormat::Json => assert!(
-                    matches!(e, Err(MutateError::Fragment(_))),
-                    "{}: {frag:?} must reject as Fragment, got {e:?}",
-                    name(f)
-                ),
-                // Lenient by design, and consistent with its own loader.
-                DocFormat::Yaml => assert!(e.is_ok(), "{}: {frag:?} -> {e:?}", name(f)),
-            }
+            assert!(
+                matches!(e, Err(MutateError::Fragment(_))),
+                "{}: {frag:?} must reject as Fragment, got {e:?}",
+                name(f)
+            );
+            let file = match f {
+                DocFormat::Toml => format!("a = {frag}\n"),
+                DocFormat::Json => format!("{{\n  \"a\": {frag}\n}}\n"),
+                DocFormat::Yaml => format!("a: {frag}\n"),
+            };
+            assert!(AnyDocument::from_str_as(&file, f).is_err(), "{file}");
         }
     }
 }

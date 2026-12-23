@@ -463,6 +463,9 @@ pub fn serialize_fragment(syntax: &SyntaxNode, path: &[Seg]) -> String {
 /// and whose ordinal therefore only lives in the path's last `Seg::Index`.
 pub(crate) fn fragment_of(target: Option<Target>, path: &[Seg]) -> String {
     match target {
+        Some(Target::MapEntry(entry)) if entry.kind() == SyntaxKind::FLOW_ENTRY => {
+            super::flow::flow_member_line(&entry)
+        }
         Some(Target::MapEntry(entry)) => entry.text().to_string().trim_end().to_string(),
         Some(Target::Element(entry)) if entry.kind() == SyntaxKind::FLOW_SEQ => match path.last() {
             Some(Seg::Index(ord)) => super::flow::flow_item_text(&entry, *ord).unwrap_or_default(),

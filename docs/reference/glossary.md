@@ -213,8 +213,9 @@ YAML out-of-subset span (`Session::readonly_notice_key` picks by node kind).
 _Avoid_: —
 
 **Opaque node**:
-A YAML node holding an out-of-subset construct — `&anchor`, `*alias`, `<<:` merge key, `!tag`, or
-multi-line flow — projected as a **read-only node** with the KIND tag `[opaq ]` (whatever its
+A YAML node holding an out-of-subset construct — `&anchor`, `*alias`, `<<:` merge key, `!tag`,
+multi-line flow, a `key: value` pair in a flow list (`[x: 1]`) or a flow key that is itself a
+collection (`{{ x }}`) — projected as a **read-only node** with the KIND tag `[opaq ]` (whatever its
 underlying kind). It survives round-trip byte-identically but cannot be mutated safely without full
 YAML write support, so every mutation on or into it (or on any entry whose *value* is opaque)
 returns `Unsupported`, leaving the document untouched. Copy is allowed. **Schema validation skips
@@ -235,7 +236,7 @@ _Avoid_: unsupported node.
 The slice of YAML 1.2 that confy edits as first-class nodes: a single document (optional leading
 `---`), block + single-line flow maps/sequences, 5 scalar styles (plain, single-quoted,
 double-quoted, literal `|`, folded `>` with chomping), and `#` comments. Anything outside it becomes
-an **opaque node**; multi-document files are rejected at load.
+an **opaque node**; multi-document files, and text that is not YAML, are rejected at load.
 _Avoid_: —
 
 **Core schema typing**:

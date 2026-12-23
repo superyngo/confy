@@ -295,7 +295,7 @@ fn run_convert(
                 tr_args(
                     lang,
                     "cli.convert.load-failed",
-                    &[&input.display().to_string(), &e.to_string()]
+                    &[&input.display().to_string(), &e.root_cause().to_string()]
                 )
             )
         })?;

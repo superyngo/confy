@@ -225,7 +225,7 @@ green trees have different shapes (taplo vs hand-rolled JSON vs YAML reindent). 
 - **First-class comments.** A standalone comment is a real node in document order — navigable,
   selectable, movable, deletable — and moving/copying another node never drags a comment with it. An
   end-of-line comment is instead the owning node's `trailing_comment` decoration and travels with it.
-- **YAML opaque nodes** (`&anchor`, `*alias`, `<<:` merge, `!tag`, multi-line flow) are read-only
+- **YAML opaque nodes** (`&anchor`, `*alias`, `<<:` merge, `!tag`, multi-line flow, `[key: value]` pairs in a flow list) are read-only
   **structurally**: every *structural* behavior on or into them returns `Unsupported`, whatever the
   underlying kind. Their **Block** is text-editable (`e`), because that route reparses the whole
   file and recomputes opaque fencing from scratch. **Schema
@@ -235,9 +235,8 @@ green trees have different shapes (taplo vs hand-rolled JSON vs YAML reindent). 
 - **Atomic mutations.** Every mutation edits a scratch tree and commits only on success, with a
   semantic post-check — a failed edit leaves the document byte-for-byte untouched.
 - **A fragment is exactly one node.** `Insert`/`Replace` take one node's text. JSON and YAML reject
-  surplus text as `Fragment`, never silently dropping (which matters most in YAML, whose subset
-  grammar is deliberately lenient — nearly any text lexes as a plain scalar, so a two-node
-  fragment parses happily and the surplus would vanish without a message). In TOML, `replace_value`
+  surplus text as `Fragment`, never silently dropping (which matters most in YAML, where a
+  two-node fragment can parse happily and the surplus would vanish without a message). In TOML, `replace_value`
   swaps only the first entry's VALUE and drops surplus nodes after the first; that surplus gap no
   longer reaches a user because the multi-line editor commits a Block through the empty path.
 - **Key-matching on value replace.** On a keyed path, `replace_value` checks the fragment's key
@@ -260,9 +259,11 @@ green trees have different shapes (taplo vs hand-rolled JSON vs YAML reindent). 
   `tests/format_parity.rs`: **malformed fragment text is always `Fragment`**, never `Illegal`
   (a lenient lexer that lets the bad text through to the document-level backstop turns one into
   the other — the reason JSON's lexer marks an unterminated string as an error token); and **the
-  Root is `Unsupported`, not `NotFound`** — it is not missing, it is undeletable. YAML is the one
-  documented exception to the first rule: its subset lexer accepts an unterminated scalar on
-  *load* as well, so fragment and document agree and neither is tightened alone.
+  Root is `Unsupported`, not `NotFound`** — it is not missing, it is undeletable.
+- **What opens can be retyped, and what is refused is refused everywhere.** Load and `Replace` go
+  through the same parser. A YAML value that is not YAML (`msg: Error: not found`, `"x" y`, `a: - b`,
+  an unclosed quote or bracket) is refused in both, with a message asking for quotes; read on, it
+  would lose everything after its first scalar.
 
 ---
 

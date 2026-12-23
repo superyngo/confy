@@ -264,3 +264,16 @@ fn convert_cli_respects_config_file_lang_when_no_flag() {
         .success()
         .stderr(contains(&expected_wrote));
 }
+
+#[test]
+fn convert_cli_says_why_a_file_does_not_load() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("in.yaml");
+    fs::write(&input, "a: 1\nmsg: Error: not found\n").unwrap();
+    confy()
+        .args(["convert", input.to_str().unwrap()])
+        .arg(dir.path().join("out.json"))
+        .assert()
+        .failure()
+        .stderr(contains("line 2: `Error: not found` is not a valid value"));
+}

@@ -300,7 +300,7 @@ fn node_value(
 ) -> Result<Value, ConvertAbort> {
     if is_opaque(node) {
         return Err(ConvertAbort(
-            "file contains unsupported YAML constructs (anchors, aliases, merge keys, or tags)"
+            "file contains unsupported YAML constructs (anchors, aliases, merge keys, tags, or a [ ] / { } that spans lines or holds `key: value` pairs in a list)"
                 .into(),
         ));
     }

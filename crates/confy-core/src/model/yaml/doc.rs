@@ -138,14 +138,19 @@ pub(crate) fn split_value_comment(buffer: &str) -> (String, Option<String>) {
     }
 }
 
+/// Parse a whole file, naming the line in the error.
+fn parse_file(text: &str) -> Result<rowan::GreenNode, String> {
+    crate::model::yaml::parse::parse_file(text)
+        .map_err(|(line, message)| format!("line {line}: {message}"))
+}
+
 impl YamlDocument {
     /// Parse a document from in-memory text (no file system). The projection root
     /// label (`filename`) starts empty; the host sets it via
     /// [`set_filename`](Self::set_filename).
     #[allow(clippy::should_implement_trait)] // named per `docs/spec/2026-06-17-headless-core-port.md`; see cst_doc.rs
     pub fn from_str(text: &str) -> Result<Self, crate::model::document::ParseError> {
-        let green = crate::model::yaml::parse::parse(text)
-            .map_err(crate::model::document::ParseError::Yaml)?;
+        let green = parse_file(text).map_err(crate::model::document::ParseError::Yaml)?;
         Ok(YamlDocument {
             syntax: SyntaxNode::new_root(green),
             original: text.to_string(),
@@ -171,7 +176,7 @@ impl YamlDocument {
     }
 
     pub fn replace_from_str(&mut self, s: &str) -> Result<(), MutateError> {
-        let green = crate::model::yaml::parse::parse(s).map_err(MutateError::Fragment)?;
+        let green = parse_file(s).map_err(MutateError::Fragment)?;
         self.syntax = SyntaxNode::new_root(green);
         self.dirty = s != self.original;
         Ok(())

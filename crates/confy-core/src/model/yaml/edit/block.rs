@@ -29,16 +29,6 @@ pub(crate) fn replace(
 ) -> Result<(), MutateError> {
     if path.is_empty() {
         // Whole-document replace.
-        // Reject multi-doc fragments.
-        let doc_markers = fragment
-            .split_inclusive('\n')
-            .filter(|l| l.trim_start().starts_with("---"))
-            .count();
-        if doc_markers > 1 {
-            return Err(MutateError::Fragment(
-                "multi-document YAML is not supported".into(),
-            ));
-        }
         let green = crate::model::yaml::parse::parse(fragment).map_err(MutateError::Fragment)?;
         let new_root_immutable = SyntaxNode::new_root(green);
         let new_root = new_root_immutable.clone_for_update();
@@ -263,6 +253,8 @@ pub(crate) fn entry_key_text(entry: &SyntaxNode) -> String {
 /// inside a flow collection (`{x: 1}`, `[{a: 1}]`) belongs to that collection's
 /// own member, not to this line, so a bare flow fragment reads as a **value**
 /// and not as a member keyed `{x` (which parsed as `Illegal` on insert).
+/// A quoted key takes its `:` without a space, as flow collections allow
+/// (`"a":1`).
 pub(crate) fn key_colon(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
     let trimmed_end = line.trim_end().len();
@@ -283,7 +275,10 @@ pub(crate) fn key_colon(line: &str) -> Option<usize> {
             b'}' | b']' if !in_single && !in_double => flow_depth = flow_depth.saturating_sub(1),
             b':' if !in_single && !in_double && flow_depth == 0 => {
                 let next = bytes.get(i + 1);
-                if matches!(next, Some(b' ') | Some(b'\t')) || i + 1 == trimmed_end {
+                if matches!(next, Some(b' ') | Some(b'\t'))
+                    || i + 1 == trimmed_end
+                    || is_quoted(line[..i].trim())
+                {
                     return Some(i);
                 }
             }
@@ -291,6 +286,12 @@ pub(crate) fn key_colon(line: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Is `s` one quoted scalar, and nothing else?
+fn is_quoted(s: &str) -> bool {
+    let is_quote = |k: &SyntaxKind| matches!(k, SyntaxKind::SINGLE | SyntaxKind::DOUBLE);
+    matches!(&crate::model::yaml::parse::lex(s)[..], [(k, _)] if is_quote(k))
 }
 
 /// Does a fragment's first line look like a keyed map entry (`key: value` or a
