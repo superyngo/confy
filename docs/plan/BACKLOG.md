@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-29 rows open: `B1`, plus 28 of the 40 (`B3`–`B42`) from the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md), whose
+30 rows open: `B1`, `B43`, plus 28 of the 40 (`B3`–`B42`) from the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md), whose
 evidence labels say which findings were reproduced and which only traced in code. Its step 1 closed as Done `D36`–`D45`, step 2 as `D46`–`D47`.
 
 `B2`, the PRIVACY/STORE move added 2026-11-19, closed 2026-11-20 as Done `D35`. Re-verified against the code on 2026-09-18: of the three rows the 2026-09-17
@@ -82,6 +82,7 @@ below is real.
 | B40 | 2026-12-23 | 2026-12-23 | P3 | **The search box keeps its text after a new file opens** | `web/ui.ts` `openText` · [audit](../audit/2026-12-23-code-audit.md) L6 | XS | The box and the active filter agree |
 | B41 | 2026-12-23 | 2026-12-23 | P3 | **The deployed site sends no CSP (hardening; no unescaped sink found)** | `web/` deploy headers · [audit](../audit/2026-12-23-code-audit.md) L7 | S | A CSP ships and the site still works |
 | B42 | 2026-12-23 | 2026-12-23 | P3 | **`release.yml` uses `cargo-binstall@main` in a job with `contents: write`** | `.github/workflows/release.yml` · [audit](../audit/2026-12-23-code-audit.md) L8 | XS | The action is pinned to a commit |
+| B43 | 2026-12-23 | 2026-12-23 | P2 | **31 open Dependabot alerts (11 high, 14 medium, 6 low) in the VS Code extension's packaging tool** — all ten flagged packages come in through `@vscode/vsce`; none ship in the extension, but `publish-vscode.yml` runs `vsce` with the marketplace token | `editors/vscode/package-lock.json`; `npm ls --package-lock-only`; Dependabot PR #4 covers two packages. A trial `npm audit fix --package-lock-only` left 12 of 28 on 2026-12-23, so some need a newer `vsce` or an override | S | No open alert for `editors/vscode/package-lock.json`, or each remaining one dismissed with a reason; VS Code CI passes and `vsce package` still builds the VSIX |
 
 ---
 
