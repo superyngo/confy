@@ -316,7 +316,10 @@ jobs:
           cat SHA256SUMS
 
       - name: Annotated tag message → release preamble
-        run: git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > TAG_BODY.md
+        run: |
+          # actions/checkout replaces the annotated tag with its commit; fetch it again to read its notes
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > TAG_BODY.md
 
       # The .dmg is ad-hoc signed, not notarized (no Apple Developer ID), so a
       # downloaded copy is quarantined and Gatekeeper reports it as "damaged".

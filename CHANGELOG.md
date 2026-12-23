@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: show the tag's notes on the GitHub Release page instead of the commit message
 - docs: record the 2026-12-23 code audit — 4 Critical, 13 High, 15 Medium, 8 Low — in [`docs/audit/2026-12-23-code-audit.md`](docs/audit/2026-12-23-code-audit.md), and open them as BACKLOG `B3`–`B42`
 - fix(paste): a collision answer keeps the original paste target. `PromptKind::Collision` carries the `Target`, so Overwrite and Rename no longer land at the cursor row (audit H3, B9)
 - fix(yaml): style and notation switches keep the trailing comment. `splice_value_text` no longer swallows the spacing before `#`; for `|` / `>` the comment moves to the header line, and back out again on the way to a quoted form (audit H5, B11)
