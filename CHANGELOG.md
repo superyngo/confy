@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(toml): commenting out an entry over several lines keeps all of them. Only the first line was kept (`k = [` … `]` became `# k = [`) and the rest was lost; every line gets its `# ` now, as whole tables already did. Bringing a commented entry or table back keeps the file's CRLF line ends and indents
 - docs: close the lost-lines fix in the backlog. `B53` moves to Done as `D64`. New: `B58`, a TOML array element over several lines cannot be commented out
 - fix(convert): conversion keeps every value, or says which one it cannot. Emoji and other JSON escapes, escaped JSON keys, YAML escapes, TOML line-ending backslashes and YAML block text (folding, final newline, indent digit) are read by the rules; big integers and long decimals keep their digits; control characters are escaped; YAML strings another reader could take for a number, date or `yes`/`no` are quoted; a one-item root list stays a list. New warnings: an integer beyond 64 bits written to TOML as a string, an unpaired surrogate escape, and dropped comments. Schema validation reads the same values. Switching a double-quoted YAML string that holds a control character to another style is refused (audit H4, B10, B54)
+- docs: close the conversion fixes in the backlog and open what they turned up. `B10` and `B54` move to Done as `D65` and `D66`, which completes step 4 of the 2026-12-23 audit. New: `B59`, a `K` switch on YAML block text changes the value, and `B60`, comments lost in conversion
 
 ### 2026-12-17
 
