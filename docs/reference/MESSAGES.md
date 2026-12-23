@@ -118,10 +118,10 @@ that test *is* the maintained reference, not duplicated here to avoid drift, and
 `cases.len() == 49` assertion is the tripwire that catches this section going stale.
 The host keys are classified by the same table but are deliberately outside that test.
 
-**These 68 are only the notice keys.** `i18n/en.json` holds 119 `core.*` keys in
+**These 68 are only the notice keys.** `i18n/en.json` holds 123 `core.*` keys in
 total; the rest are prompts (`core.prompt.*`), picker and label text
 (`core.dt.*`, `core.action.*`, `core.add.type.*`, `core.detail.*`, `core.hint.*`,
-`core.comment.advisory`, `core.schema.count`), the thirteen convert warnings
+`core.comment.advisory`, `core.schema.count`), the sixteen convert warnings
 (`core.convert.warn.*`, §7.2) and would **panic** if passed to
 `severity_of` — they are never notices.
 Among the host-authored keys (§3):
@@ -403,9 +403,10 @@ but never contend for the same storage.
 
 ### 7.2 Convert warnings (`ConvertResult.warnings`)
 
-A `Vec<ConvertWarning>` returned by cross-format convert/save-as: **thirteen**
+A `Vec<ConvertWarning>` returned by cross-format convert/save-as: **sixteen**
 lossy-normalization notes, all argument-free (three schema-hint drops, eight
-style normalizations, two semantic-loss conversions). The enum is
+style normalizations, five data-loss notes: datetimes, `inf`/`nan` and integers beyond
+64 bits written as strings, an unpaired surrogate escape, dropped comments). The enum is
 **structured in `model/`** — which has no `Lang` and must not gain one — and
 carries `catalog_key() -> &'static str`; the text is resolved at the edge, the
 same place every other user-facing string is: `Session`'s convert projection

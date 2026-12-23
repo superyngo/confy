@@ -2028,6 +2028,30 @@ fn rename_flow_map_member() {
 }
 
 #[test]
+fn a_double_quoted_control_character_switches_only_to_double() {
+    use crate::model::document::KindTarget as KT;
+    let switch = |src, target| convert(src, vec![Seg::Key("a".into())], target);
+    for src in ["a: \"x\\0y\"\n", "a: \"x\\ry\"\n", "a: \"x\\Ny\"\n"] {
+        for to in [
+            KT::StringPlain,
+            KT::StringSingle,
+            KT::StringLiteralBlock,
+            KT::StringFolded,
+        ] {
+            assert!(
+                matches!(switch(src, to), Err(MutateError::Illegal(_))),
+                "{src:?}"
+            );
+        }
+    }
+    // An escape with a printable meaning switches as that character.
+    assert_eq!(
+        switch("a: \"q\\/r\"\n", KT::StringSingle).unwrap(),
+        "a: 'q/r'\n"
+    );
+}
+
+#[test]
 fn convert_flow_member_to_block_scalar_rejected() {
     let r = convert(
         "s: {a: hi}\n",

@@ -17,9 +17,12 @@
 //! comments only when present ⇒ JSONC), YAML block + plain scalars.
 
 use crate::model::any_doc::AnyDocument;
+use crate::model::cst_edit::escape::{encode_basic_string, string_inner, unescape_basic};
 use crate::model::document::{ConfigDocument, ConvertAbort, DocFormat};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, ScalarType, Seg};
 use crate::model::value::{Item, Value};
+use crate::model::yaml::edit::{decode_double, encode_double, yaml_unprintable};
+use crate::model::yaml::project::classify_plain_scalar;
 use crate::schema::{hints, SchemaSource};
 
 /// One lossy-normalization note a conversion can report. Carried **structured**
@@ -41,6 +44,9 @@ pub enum ConvertWarning {
     InlineTable,
     DatetimeToString,
     NonFiniteToString,
+    BigIntToString,
+    LoneSurrogate,
+    CommentDropped,
 }
 
 impl ConvertWarning {
@@ -60,6 +66,9 @@ impl ConvertWarning {
             Self::InlineTable => "core.convert.warn.inline-table",
             Self::DatetimeToString => "core.convert.warn.datetime-to-string",
             Self::NonFiniteToString => "core.convert.warn.non-finite-to-string",
+            Self::BigIntToString => "core.convert.warn.big-int-to-string",
+            Self::LoneSurrogate => "core.convert.warn.lone-surrogate",
+            Self::CommentDropped => "core.convert.warn.comment-dropped",
         }
     }
 }
@@ -90,7 +99,7 @@ pub fn convert(doc: &AnyDocument, target: DocFormat) -> Result<ConvertResult, Co
     let text = match target {
         DocFormat::Toml => render_toml(&value)?,
         DocFormat::Json => render_json(&value),
-        DocFormat::Yaml => render_yaml(&value),
+        DocFormat::Yaml => render_yaml(&value)?,
     };
 
     reparse_check(&text, target)?;
@@ -214,11 +223,22 @@ fn inject_hint(
 /// Lower a projected [`NodeTree`] to the neutral [`Value`] tree, decoding scalars
 /// as `src` and gathering normalization warnings. Shared by every backend's
 /// `to_value`.
+///
+/// `text` is the source the tree was projected from: the tree alone cannot say
+/// whether an empty root is a list, nor where a YAML block's parent starts.
 pub fn tree_to_value(
     tree: &NodeTree,
     src: DocFormat,
+    text: &str,
 ) -> Result<(Value, Vec<ConvertWarning>), ConvertAbort> {
-    lower(tree, src, false)
+    lower(tree, src, text, false)
+}
+
+/// What the walk needs to know about the document it lowers.
+struct Source<'a> {
+    format: DocFormat,
+    text: &'a str,
+    skip_opaque: bool,
 }
 
 /// Same walk as [`tree_to_value`], but a YAML **opaque** node (anchor, alias,
@@ -240,17 +260,24 @@ pub fn tree_to_value(
 pub fn tree_to_value_lenient(
     tree: &NodeTree,
     src: DocFormat,
+    text: &str,
 ) -> Result<(Value, Vec<ConvertWarning>), ConvertAbort> {
-    lower(tree, src, true)
+    lower(tree, src, text, true)
 }
 
 fn lower(
     tree: &NodeTree,
-    src: DocFormat,
+    format: DocFormat,
+    text: &str,
     skip_opaque: bool,
 ) -> Result<(Value, Vec<ConvertWarning>), ConvertAbort> {
     let mut warnings = Vec::new();
-    let value = root_to_value(&tree.root, src, skip_opaque, &mut warnings)?;
+    let src = Source {
+        format,
+        text,
+        skip_opaque,
+    };
+    let value = root_to_value(&tree.root, &src, &mut warnings)?;
     warnings.sort();
     warnings.dedup();
     Ok((value, warnings))
@@ -261,32 +288,54 @@ fn is_comment(n: &Node) -> bool {
 }
 
 /// The Root projects as a Map (keyed children), a Seq (keyless value children),
-/// or — for a bare-scalar document — that scalar directly.
+/// or, for a bare-scalar JSON document, that scalar directly.
 fn root_to_value(
     root: &Node,
-    src: DocFormat,
-    skip_opaque: bool,
+    src: &Source,
     warnings: &mut Vec<ConvertWarning>,
 ) -> Result<Value, ConvertAbort> {
-    let non_comment: Vec<&Node> = root.children.iter().filter(|c| !is_comment(c)).collect();
-
-    // Bare-scalar document (JSON/YAML): one *keyless* scalar leaf, no comments.
-    if root.children.len() == 1
-        && non_comment.len() == 1
-        && matches!(non_comment[0].kind, NodeKind::Scalar(_))
-        && !matches!(non_comment[0].path.last(), Some(Seg::Key(_)))
-    {
-        return node_value(non_comment[0], src, skip_opaque, warnings);
-    }
-
-    let keyed = non_comment
-        .iter()
-        .any(|c| matches!(c.path.last(), Some(Seg::Key(_))));
-    let items = items_of(&root.children, src, skip_opaque, warnings)?;
-    if keyed || non_comment.is_empty() {
-        Ok(Value::Map(items))
+    let mut nodes = root.children.iter().filter(|c| !is_comment(c));
+    let is_list = match src.format {
+        DocFormat::Toml => false,
+        DocFormat::Json => match json_root_char(src.text) {
+            Some('[') => true,
+            Some('{') | None => false,
+            // A bare scalar: the one value node, with nowhere to put a comment.
+            Some(_) => {
+                let Some(node) = nodes.next() else {
+                    return Ok(Value::Null);
+                };
+                if root.children.len() > 1 || node.trailing_comment.is_some() {
+                    warnings.push(ConvertWarning::CommentDropped);
+                }
+                return node_value(node, src, warnings);
+            }
+        },
+        // The YAML parser takes no scalar root and no root flow collection.
+        DocFormat::Yaml => {
+            nodes.clone().next().is_some()
+                && !nodes.any(|c| matches!(c.path.last(), Some(Seg::Key(_))))
+        }
+    };
+    let items = items_of(&root.children, src, warnings)?;
+    Ok(if is_list {
+        Value::Seq(items)
     } else {
-        Ok(Value::Seq(items))
+        Value::Map(items)
+    })
+}
+
+/// The first character of a JSON / JSONC document's value, past any comments.
+fn json_root_char(text: &str) -> Option<char> {
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        if let Some(line) = rest.strip_prefix("//") {
+            rest = line.split_once('\n').map_or("", |(_, r)| r).trim_start();
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            rest = block.split_once("*/").map_or("", |(_, r)| r).trim_start();
+        } else {
+            return rest.chars().next();
+        }
     }
 }
 
@@ -294,8 +343,7 @@ fn root_to_value(
 /// node (read-only and not a comment); records the node's style warning.
 fn node_value(
     node: &Node,
-    src: DocFormat,
-    skip_opaque: bool,
+    src: &Source,
     warnings: &mut Vec<ConvertWarning>,
 ) -> Result<Value, ConvertAbort> {
     if is_opaque(node) {
@@ -308,20 +356,14 @@ fn node_value(
         warnings.push(note);
     }
     match &node.kind {
-        NodeKind::Table | NodeKind::InlineTable => Ok(Value::Map(items_of(
-            &node.children,
-            src,
-            skip_opaque,
-            warnings,
-        )?)),
-        NodeKind::Array | NodeKind::ArrayOfTables => Ok(Value::Seq(items_of(
-            &node.children,
-            src,
-            skip_opaque,
-            warnings,
-        )?)),
-        NodeKind::Scalar(_) => Ok(decode_scalar(src, node)),
-        NodeKind::Root => root_to_value(node, src, skip_opaque, warnings),
+        NodeKind::Table | NodeKind::InlineTable => {
+            Ok(Value::Map(items_of(&node.children, src, warnings)?))
+        }
+        NodeKind::Array | NodeKind::ArrayOfTables => {
+            Ok(Value::Seq(items_of(&node.children, src, warnings)?))
+        }
+        NodeKind::Scalar(_) => Ok(decode_scalar(src, node, warnings)),
+        NodeKind::Root => root_to_value(node, src, warnings),
         NodeKind::Comment(_) => Ok(Value::Str(String::new())), // unreachable via items_of
     }
 }
@@ -335,8 +377,7 @@ pub(crate) fn is_opaque(node: &Node) -> bool {
 /// Project a node's children into ordered [`Item`]s (comments interleaved).
 fn items_of(
     children: &[Node],
-    src: DocFormat,
-    skip_opaque: bool,
+    src: &Source,
     warnings: &mut Vec<ConvertWarning>,
 ) -> Result<Vec<Item>, ConvertAbort> {
     let mut out = Vec::with_capacity(children.len());
@@ -346,11 +387,13 @@ fn items_of(
             out.push(Item::Comment(strip_markers(raw)));
             continue;
         }
-        if skip_opaque && is_opaque(child) {
+        if src.skip_opaque && is_opaque(child) {
             continue;
         }
-        let value = node_value(child, src, skip_opaque, warnings)?;
+        let value = node_value(child, src, warnings)?;
         let key = match child.path.last() {
+            // A JSON path keeps the key as written; the other two decode it.
+            Some(Seg::Key(k)) if src.format == DocFormat::Json => Some(unescape_json(k, warnings)),
             Some(Seg::Key(k)) => Some(k.clone()),
             _ => None,
         };
@@ -408,11 +451,11 @@ fn strip_markers(text: &str) -> String {
 
 // ── scalar decoders (per source format) ─────────────────────────────────────────
 
-fn decode_scalar(src: DocFormat, node: &Node) -> Value {
-    match src {
+fn decode_scalar(src: &Source, node: &Node, warnings: &mut Vec<ConvertWarning>) -> Value {
+    match src.format {
         DocFormat::Toml => decode_toml(node),
-        DocFormat::Json => decode_json(node),
-        DocFormat::Yaml => decode_yaml(node),
+        DocFormat::Json => decode_json(node, warnings),
+        DocFormat::Yaml => decode_yaml(node, src.text, warnings),
     }
 }
 
@@ -434,25 +477,21 @@ fn decode_toml(node: &Node) -> Value {
     }
 }
 
-fn decode_json(node: &Node) -> Value {
+fn decode_json(node: &Node, warnings: &mut Vec<ConvertWarning>) -> Value {
     let raw = node.value.as_deref().unwrap_or("").trim();
     match node.kind {
         NodeKind::Scalar(ScalarType::Bool) => Value::Bool(raw == "true"),
-        NodeKind::Scalar(ScalarType::Integer) => raw
-            .parse::<i64>()
-            .map(Value::Int)
-            .unwrap_or(Value::Str(raw.to_string())),
-        NodeKind::Scalar(ScalarType::Float) => raw
-            .parse::<f64>()
-            .map(Value::Float)
-            .unwrap_or(Value::Str(raw.to_string())),
-        NodeKind::Scalar(ScalarType::String) => Value::Str(unescape_json(strip_quotes(raw, '"'))),
+        NodeKind::Scalar(ScalarType::Integer) => decode_int(raw, node.format),
+        NodeKind::Scalar(ScalarType::Float) => decode_float(raw, node.format),
+        NodeKind::Scalar(ScalarType::String) => {
+            Value::Str(unescape_json(strip_quotes(raw, '"'), warnings))
+        }
         NodeKind::Scalar(ScalarType::Null) => Value::Null,
         _ => Value::Str(raw.to_string()),
     }
 }
 
-fn decode_yaml(node: &Node) -> Value {
+fn decode_yaml(node: &Node, text: &str, warnings: &mut Vec<ConvertWarning>) -> Value {
     let raw = node.value.as_deref().unwrap_or("");
     match node.kind {
         NodeKind::Scalar(ScalarType::Null) => Value::Null,
@@ -461,25 +500,61 @@ fn decode_yaml(node: &Node) -> Value {
         }
         NodeKind::Scalar(ScalarType::Integer) => decode_int(raw.trim(), node.format),
         NodeKind::Scalar(ScalarType::Float) => decode_float(raw.trim(), node.format),
-        NodeKind::Scalar(ScalarType::String) => Value::Str(decode_yaml_string(raw, node.format)),
+        NodeKind::Scalar(ScalarType::String) => {
+            Value::Str(decode_yaml_string(raw, node, text, warnings))
+        }
         _ => Value::Str(raw.trim().to_string()),
     }
 }
 
-/// Shared integer decode (TOML/YAML radix prefixes, `_` group separators).
+/// Shared integer decode (radix prefixes, `_` group separators). One outside
+/// `i64` keeps its digits as text.
 fn decode_int(raw: &str, fmt: Format) -> Value {
-    let neg = raw.starts_with('-');
     let body = raw.trim_start_matches(['+', '-']).replace('_', "");
-    let parsed = match fmt {
-        Format::Hex => i64::from_str_radix(strip_radix(&body, "0x", "0X"), 16),
-        Format::Octal => i64::from_str_radix(strip_radix(&body, "0o", "0O"), 8),
-        Format::Binary => i64::from_str_radix(strip_radix(&body, "0b", "0B"), 2),
-        _ => body.parse::<i64>(),
+    let (digits, radix) = match fmt {
+        Format::Hex => (strip_radix(&body, "0x", "0X"), 16),
+        Format::Octal => (strip_radix(&body, "0o", "0O"), 8),
+        Format::Binary => (strip_radix(&body, "0b", "0B"), 2),
+        _ => (&*body, 10),
     };
-    match parsed {
-        Ok(v) => Value::Int(if neg { -v } else { v }),
-        Err(_) => Value::Str(raw.to_string()),
+    let Some(digits) = decimal_digits(digits, radix) else {
+        return Value::Str(raw.to_string());
+    };
+    let sign = if raw.starts_with('-') { "-" } else { "" };
+    let text = format!("{sign}{digits}");
+    match text.parse() {
+        Ok(v) => Value::Int(v),
+        Err(_) => Value::BigInt(text),
     }
+}
+
+/// `digits` (base `radix`, any length) in decimal, without leading zeros.
+fn decimal_digits(digits: &str, radix: u32) -> Option<String> {
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    if radix == 10 {
+        let trimmed = digits.trim_start_matches('0');
+        return Some(if trimmed.is_empty() { "0" } else { trimmed }.to_string());
+    }
+    // Little-endian base-10⁹ limbs.
+    let mut limbs = vec![0u64];
+    for d in digits.chars().filter_map(|c| c.to_digit(radix)) {
+        let mut carry = u64::from(d);
+        for limb in &mut limbs {
+            let v = *limb * u64::from(radix) + carry;
+            *limb = v % 1_000_000_000;
+            carry = v / 1_000_000_000;
+        }
+        if carry > 0 {
+            limbs.push(carry);
+        }
+    }
+    let mut out = limbs.pop()?.to_string();
+    for limb in limbs.iter().rev() {
+        out.push_str(&format!("{limb:09}"));
+    }
+    Some(out)
 }
 
 fn strip_radix<'a>(s: &'a str, lo: &str, hi: &str) -> &'a str {
@@ -499,11 +574,56 @@ fn decode_float(raw: &str, fmt: Format) -> Value {
         Format::Nan => Value::Float(f64::NAN),
         _ => {
             let body = raw.replace('_', "");
-            body.parse::<f64>()
-                .map(Value::Float)
-                .unwrap_or(Value::Str(raw.to_string()))
+            match body.parse::<f64>() {
+                // `f64` holds the written number: any shortest form will do.
+                Ok(f) if significant(&body) == significant(&format!("{f:e}")) => Value::Float(f),
+                Ok(_) => Value::Decimal(decimal_text(&body)),
+                Err(_) => Value::Str(raw.to_string()),
+            }
         }
     }
+}
+
+/// Split a decimal literal into integer digits, fraction digits and exponent.
+fn decimal_parts(s: &str) -> (&str, &str, &str) {
+    let body = s.trim_start_matches(['+', '-']);
+    let (mantissa, exp) = body.split_once(['e', 'E']).unwrap_or((body, ""));
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    (int, frac, exp)
+}
+
+/// The exact number a decimal literal states: its significant digits and the
+/// power of ten of the last one. `None` when the exponent itself is off the scale.
+fn significant(s: &str) -> Option<(String, i64)> {
+    let (int, frac, exp) = decimal_parts(s);
+    let all = format!("{int}{frac}");
+    let digits = all.trim_start_matches('0').trim_end_matches('0');
+    if digits.is_empty() {
+        return Some((String::new(), 0));
+    }
+    let exp = if exp.is_empty() {
+        0
+    } else {
+        exp.parse::<i64>().ok()?
+    };
+    let zeros = all.len() - all.trim_end_matches('0').len();
+    let shift = zeros as i64 - frac.len() as i64;
+    Some((digits.to_string(), exp.checked_add(shift)?))
+}
+
+/// A decimal literal in the one spelling JSON, TOML and YAML all read as a float.
+fn decimal_text(s: &str) -> String {
+    let (int, frac, exp) = decimal_parts(s);
+    let sign = if s.starts_with('-') { "-" } else { "" };
+    let int = int.trim_start_matches('0');
+    let int = if int.is_empty() { "0" } else { int };
+    let frac = if frac.is_empty() { "0" } else { frac };
+    if exp.is_empty() {
+        return format!("{sign}{int}.{frac}");
+    }
+    let exp_sign = if exp.starts_with('-') { '-' } else { '+' };
+    let exp = exp.trim_start_matches(['+', '-']);
+    format!("{sign}{int}.{frac}e{exp_sign}{exp}")
 }
 
 fn strip_quotes(s: &str, q: char) -> &str {
@@ -516,109 +636,169 @@ fn strip_quotes(s: &str, q: char) -> &str {
 }
 
 fn decode_toml_string(raw: &str, fmt: Format) -> String {
+    // A line break inside a string reads as `\n` whatever the file uses.
+    let raw = raw.trim().replace("\r\n", "\n");
+    let delim = match fmt {
+        Format::MultilineLiteral | Format::MultilineBasic => 3,
+        _ => 1,
+    };
+    let inner = string_inner(&raw, delim);
     match fmt {
-        Format::Literal => strip_quotes(raw, '\'').to_string(),
-        Format::MultilineLiteral => {
-            let inner = raw.trim();
-            let inner = inner.strip_prefix("'''").unwrap_or(inner);
-            let inner = inner.strip_suffix("'''").unwrap_or(inner);
-            inner.strip_prefix('\n').unwrap_or(inner).to_string()
-        }
-        Format::MultilineBasic => {
-            let inner = raw.trim();
-            let inner = inner.strip_prefix("\"\"\"").unwrap_or(inner);
-            let inner = inner.strip_suffix("\"\"\"").unwrap_or(inner);
-            let inner = inner.strip_prefix('\n').unwrap_or(inner);
-            unescape_basic(inner)
-        }
-        // BasicString and any fallback.
-        _ => unescape_basic(strip_quotes(raw, '"')),
+        Format::Literal | Format::MultilineLiteral => inner,
+        // The parser has already checked every escape.
+        _ => unescape_basic(&inner, delim == 3).unwrap_or(inner),
     }
 }
 
-fn decode_yaml_string(raw: &str, fmt: Format) -> String {
-    match fmt {
+fn decode_yaml_string(
+    raw: &str,
+    node: &Node,
+    text: &str,
+    warnings: &mut Vec<ConvertWarning>,
+) -> String {
+    match node.format {
         Format::SingleQuoted => strip_quotes(raw, '\'').replace("''", "'"),
-        Format::DoubleQuoted => crate::model::yaml::edit::decode_double(strip_quotes(raw, '"')),
-        Format::LiteralBlock | Format::Folded => decode_block(raw),
+        Format::DoubleQuoted => decode_double(strip_quotes(raw, '"')),
+        Format::LiteralBlock | Format::Folded => {
+            decode_block(raw, parent_column(node, text), warnings)
+        }
         _ => raw.trim().to_string(),
     }
 }
 
-/// De-indent a YAML block scalar's raw text (header line dropped, common indent
-/// stripped). Mirrors `yaml::edit::decode_block_scalar` from text.
-fn decode_block(raw: &str) -> String {
-    let mut lines = raw.split('\n');
-    let _ = lines.next(); // header (`|`, `>`, indicators)
-    let mut body: Vec<&str> = lines.collect();
-    while matches!(body.last(), Some(l) if l.trim().is_empty()) {
-        body.pop();
+/// The column of the key or `-` a block scalar belongs to: its indentation
+/// digit (`|2`) counts from there.
+fn parent_column(node: &Node, text: &str) -> usize {
+    let column = |at: usize| at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+    match &node.key_text_range {
+        Some(key) => column(key.start),
+        None => column(text[..node.text_range.start].trim_end().len()).saturating_sub(1),
     }
-    if body.is_empty() {
-        return String::new();
-    }
-    let indent = body
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    body.iter()
-        .map(|l| {
-            if l.len() >= indent {
-                &l[indent..]
-            } else {
-                l.trim_start()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
-/// Decode common backslash escapes for a TOML/JSON basic string body.
-fn unescape_basic(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
+/// Decode a YAML block scalar's raw text (header line included).
+fn decode_block(raw: &str, parent_column: usize, warnings: &mut Vec<ConvertWarning>) -> String {
+    let raw = raw.replace("\r\n", "\n");
+    let Some((header, body)) = raw.split_once('\n') else {
+        return String::new();
+    };
+    let header = header.split([' ', '\t']).next().unwrap_or("");
+    let spaces = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let indent = match header.chars().find_map(|c| c.to_digit(10)) {
+        Some(n) => parent_column + n as usize,
+        None => body
+            .lines()
+            .find(|l| spaces(l) < l.len())
+            .map_or(usize::MAX, spaces),
+    };
+    // A shallower line cannot be text: it is a comment, and it ends the scalar.
+    let text_end = body
+        .split_inclusive('\n')
+        .take_while(|l| l.trim().is_empty() || spaces(l) >= indent)
+        .map(str::len)
+        .sum();
+    if text_end < body.len() {
+        warnings.push(ConvertWarning::CommentDropped);
+    }
+    let body = &body[..text_end];
+    let lines: Vec<&str> = body.lines().map(|l| &l[spaces(l).min(indent)..]).collect();
+    let kept = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |i| i + 1);
+    let mut out = if header.starts_with('>') {
+        fold_lines(&lines[..kept])
+    } else {
+        lines[..kept].join("\n")
+    };
+    // Line breaks after the last text line: all, one or none of them stay.
+    let mut breaks = lines.len() - kept + usize::from(kept > 0);
+    if !body.ends_with('\n') {
+        breaks = breaks.saturating_sub(1);
+    }
+    let keep = match (header.contains('+'), header.contains('-')) {
+        (true, _) => breaks,
+        (_, true) => 0,
+        _ => breaks.min(usize::from(kept > 0)),
+    };
+    out.push_str(&"\n".repeat(keep));
+    out
+}
+
+/// Fold a `>` scalar's lines: one line break between two plain lines is a space,
+/// blank lines are breaks, and a further-indented line keeps its own breaks.
+fn fold_lines(lines: &[&str]) -> String {
+    let mut out = String::new();
+    let mut prev: Option<&str> = None;
+    let mut blanks = 0;
+    for line in lines {
+        if line.is_empty() {
+            blanks += 1;
             continue;
         }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('/') => out.push('/'),
-            Some('b') => out.push('\u{8}'),
-            Some('f') => out.push('\u{c}'),
-            Some('u') => push_hex(&mut out, &mut chars, 4),
-            Some('U') => push_hex(&mut out, &mut chars, 8),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
+        let deeper = |l: &str| l.starts_with([' ', '\t']);
+        match prev {
+            Some(p) if deeper(p) || deeper(line) => blanks += 1,
+            Some(_) if blanks == 0 => out.push(' '),
+            _ => {}
         }
+        out.push_str(&"\n".repeat(blanks));
+        out.push_str(line);
+        blanks = 0;
+        prev = Some(line);
     }
     out
 }
 
-/// JSON string unescape (same set as basic; surrogate pairs handled by `\u`).
-fn unescape_json(s: &str) -> String {
-    unescape_basic(s)
+/// Decode a JSON string body. Half of a surrogate pair stands for no character:
+/// it stays as written, with a warning.
+fn unescape_json(s: &str, warnings: &mut Vec<ConvertWarning>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let Some(c) = rest.chars().next() else {
+            out.push('\\');
+            break;
+        };
+        if c == 'u' {
+            let second = rest
+                .get(5..)
+                .and_then(|r| r.strip_prefix('\\'))
+                .and_then(hex_unit);
+            let decoded = hex_unit(rest)
+                .and_then(|first| char::decode_utf16([first].into_iter().chain(second)).next());
+            match decoded {
+                Some(Ok(ch)) => {
+                    out.push(ch);
+                    rest = &rest[if ch.len_utf16() == 2 { 11 } else { 5 }..];
+                    continue;
+                }
+                _ => warnings.push(ConvertWarning::LoneSurrogate),
+            }
+        }
+        match c {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            '"' | '\\' | '/' => out.push(c),
+            other => out.extend(['\\', other]),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
 }
 
-fn push_hex(out: &mut String, chars: &mut std::str::Chars, n: usize) {
-    let hex: String = chars.by_ref().take(n).collect();
-    if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-        out.push(c);
-    } else {
-        out.push('\\');
-        out.push(if n == 4 { 'u' } else { 'U' });
-        out.push_str(&hex);
-    }
+/// The code unit of a `uXXXX` escape body at the start of `s`.
+fn hex_unit(s: &str) -> Option<u16> {
+    let hex = s.strip_prefix('u')?.get(..4)?;
+    hex.bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then(|| u16::from_str_radix(hex, 16).ok())?
 }
 
 // ── target loss policy ───────────────────────────────────────────────────────
@@ -639,8 +819,17 @@ fn analyze(
     if target != DocFormat::Toml && value.has_datetime() {
         warnings.push(ConvertWarning::DatetimeToString);
     }
-    if target == DocFormat::Json && has_nonfinite(value) {
+    if target == DocFormat::Json
+        && any_scalar(value, &|v| matches!(v, Value::Float(f) if !f.is_finite()))
+    {
         warnings.push(ConvertWarning::NonFiniteToString);
+    }
+    // TOML promises 64-bit integers only.
+    if target == DocFormat::Toml && any_scalar(value, &|v| matches!(v, Value::BigInt(_))) {
+        warnings.push(ConvertWarning::BigIntToString);
+    }
+    if drops_comment(value, target) {
+        warnings.push(ConvertWarning::CommentDropped);
     }
     Ok(())
 }
@@ -678,12 +867,54 @@ fn collect_null_paths(value: &Value, prefix: String, out: &mut Vec<String>) {
     }
 }
 
-fn has_nonfinite(value: &Value) -> bool {
+fn any_scalar(value: &Value, test: &impl Fn(&Value) -> bool) -> bool {
     match value {
-        Value::Float(f) => !f.is_finite(),
         Value::Map(items) | Value::Seq(items) => items.iter().any(|it| match it {
-            Item::Node { value, .. } => has_nonfinite(value),
+            Item::Node { value, .. } => any_scalar(value, test),
             Item::Comment(_) => false,
+        }),
+        scalar => test(scalar),
+    }
+}
+
+/// Whether `target`'s renderer has no place for some comment below `value`,
+/// whose own comments it does write.
+fn drops_comment(value: &Value, target: DocFormat) -> bool {
+    let (Value::Map(items) | Value::Seq(items)) = value else {
+        return false;
+    };
+    items.iter().any(|it| {
+        let Item::Node {
+            value: child,
+            trailing,
+            ..
+        } = it
+        else {
+            return false;
+        };
+        match (target, child) {
+            (DocFormat::Json, _) => false,
+            // An entry with a block body: its header line takes no comment.
+            (DocFormat::Yaml, Value::Map(inner) | Value::Seq(inner)) if has_node(inner) => {
+                trailing.is_some() || drops_comment(child, target)
+            }
+            // A list here is a `[[group]]`, whose entries are all sections.
+            (DocFormat::Toml, _) if toml_is_section(child) || matches!(value, Value::Seq(_)) => {
+                trailing.is_some() || drops_comment(child, target)
+            }
+            // Written on one line: only the trailing comment stays.
+            _ => has_comment(child),
+        }
+    })
+}
+
+fn has_comment(value: &Value) -> bool {
+    match value {
+        Value::Map(items) | Value::Seq(items) => items.iter().any(|it| match it {
+            Item::Comment(_) => true,
+            Item::Node {
+                value, trailing, ..
+            } => trailing.is_some() || has_comment(value),
         }),
         _ => false,
     }
@@ -714,6 +945,7 @@ fn render_json_value(value: &Value, indent: usize, out: &mut String) {
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Int(i) => out.push_str(&i.to_string()),
         Value::Float(f) => out.push_str(&json_float(*f)),
+        Value::BigInt(n) | Value::Decimal(n) => out.push_str(n),
         Value::Str(s) => {
             out.push('"');
             out.push_str(&json_escape(s));
@@ -806,6 +1038,9 @@ fn json_escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
             _ => out.push(c),
         }
     }
@@ -814,21 +1049,22 @@ fn json_escape(s: &str) -> String {
 
 // YAML ----------------------------------------------------------------------------
 
-fn render_yaml(value: &Value) -> String {
+fn render_yaml(value: &Value) -> Result<String, ConvertAbort> {
     let mut s = String::new();
+    // An empty map root renders as an empty document: the YAML backend (like
+    // taplo for TOML) treats an empty file as a valid, empty mapping. It accepts
+    // neither a root-level flow collection nor a scalar root.
     match value {
         Value::Map(items) => render_yaml_map(items, 0, &mut s),
-        Value::Seq(items) => render_yaml_seq(items, 0, &mut s),
-        scalar => {
-            s.push_str(&yaml_scalar(scalar));
-            s.push('\n');
+        Value::Seq(items) if has_node(items) => render_yaml_seq(items, 0, &mut s),
+        _ => {
+            return Err(ConvertAbort(
+                "cannot convert to YAML: the document root must be a table or a non-empty list"
+                    .into(),
+            ))
         }
     }
-    // An empty map/seq root renders as an empty document: the YAML backend
-    // (like taplo for TOML) treats an empty file as a valid, empty mapping, but
-    // does not accept a root-level flow collection, so `{}` would fail the
-    // reparse safety net and abort the conversion with an "internal" error.
-    s
+    Ok(s)
 }
 
 fn render_yaml_map(items: &[Item], indent: usize, out: &mut String) {
@@ -991,8 +1227,9 @@ fn yaml_scalar(value: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => yaml_float(*f),
+        Value::BigInt(n) | Value::Decimal(n) => n.clone(),
         Value::Str(s) => yaml_string(s),
-        Value::Datetime(d) => yaml_string(d),
+        Value::Datetime(d) => yaml_quoted(d),
         Value::Map(_) => "{}".into(),
         Value::Seq(_) => "[]".into(),
     }
@@ -1021,19 +1258,12 @@ fn yaml_string(s: &str) -> String {
     if yaml_plain_safe(s) {
         s.to_string()
     } else {
-        let mut out = String::from("\"");
-        for c in s.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\t' => out.push_str("\\t"),
-                _ => out.push(c),
-            }
-        }
-        out.push('"');
-        out
+        yaml_quoted(s)
     }
+}
+
+fn yaml_quoted(s: &str) -> String {
+    format!("\"{}\"", encode_double(s))
 }
 
 fn yaml_key(s: &str) -> String {
@@ -1042,7 +1272,7 @@ fn yaml_key(s: &str) -> String {
 
 /// Conservative plain-scalar safety: no quoting needed and re-parses as a string.
 fn yaml_plain_safe(s: &str) -> bool {
-    if s.is_empty() || s != s.trim() || s.contains('\n') {
+    if s.is_empty() || s != s.trim() || s.contains(yaml_unprintable) {
         return false;
     }
     if let Some(first) = s.chars().next() {
@@ -1078,11 +1308,31 @@ fn yaml_plain_safe(s: &str) -> bool {
 }
 
 fn looks_like_nonstring(s: &str) -> bool {
-    matches!(
-        s,
-        "null" | "Null" | "NULL" | "~" | "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
-    ) || s.parse::<i64>().is_ok()
-        || s.parse::<f64>().is_ok()
+    let typed = |s: &str| classify_plain_scalar(s).0 != NodeKind::Scalar(ScalarType::String);
+    typed(s) || s.parse::<f64>().is_ok() || {
+        // YAML 1.1 readers know more notations: `yes`, `1_000`, `0b11`, `+0x1F`,
+        // `1:30`, dates and the special keys.
+        let word = s.to_ascii_lowercase();
+        let digits = s.replace('_', "");
+        let digits = digits.strip_prefix('+').unwrap_or(&digits);
+        let binary = digits.strip_prefix("0b");
+        matches!(
+            word.as_str(),
+            "y" | "n" | "yes" | "no" | "on" | "off" | "=" | "<<"
+        ) || typed(digits)
+            || binary.is_some_and(|b| !b.is_empty() && b.bytes().all(|c| matches!(c, b'0' | b'1')))
+            || is_clock_or_date(digits)
+    }
+}
+
+/// `1:30`, `12:30:45.5`, `2024-01-01`, `2024-01-01T10:00:00Z`: digits plus the
+/// punctuation of a time, or a date with whatever time follows it.
+fn is_clock_or_date(s: &str) -> bool {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let made_of = |extra: &str| s.chars().all(|c| c.is_ascii_digit() || extra.contains(c));
+    let lead = digits(s);
+    (lead > 0 && s.contains(':') && made_of(":."))
+        || (lead == 4 && s[4..].starts_with('-') && digits(&s[5..]) > 0 && made_of("-:.+TtZz "))
 }
 
 fn has_node(items: &[Item]) -> bool {
@@ -1219,7 +1469,9 @@ fn toml_inline_value(value: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => toml_float(*f),
-        Value::Str(s) => toml_string(s),
+        Value::Decimal(n) => n.clone(),
+        Value::BigInt(n) => encode_basic_string(n),
+        Value::Str(s) => encode_basic_string(s),
         Value::Datetime(d) => d.clone(),
         Value::Seq(items) => {
             let parts: Vec<String> = items
@@ -1271,31 +1523,17 @@ fn toml_float(f: f64) -> String {
     }
 }
 
-fn toml_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A single key segment: bare if it matches `[A-Za-z0-9_-]+`, else quoted.
+/// A single key segment: bare if it matches `[A-Za-z0-9_-]+`, else quoted. So is
+/// one that starts like a date: the parser refuses it bare in a `[header]`.
 fn toml_key(s: &str) -> String {
     if !s.is_empty()
+        && !is_clock_or_date(s.get(..10).unwrap_or(""))
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
         s.to_string()
     } else {
-        toml_string(s)
+        encode_basic_string(s)
     }
 }
 
@@ -1579,7 +1817,8 @@ mod tests {
         // entry and keeps the rest of the document.
         let doc = load("a: &anchor 1\nb: 2\n", DocFormat::Yaml);
         assert!(doc.to_value().is_err(), "strict lowering still aborts");
-        let (value, _w) = tree_to_value_lenient(&doc.project(), DocFormat::Yaml).unwrap();
+        let (value, _w) =
+            tree_to_value_lenient(&doc.project(), DocFormat::Yaml, &doc.serialize()).unwrap();
         let Value::Map(items) = &value else {
             panic!("root is a map: {value:?}")
         };

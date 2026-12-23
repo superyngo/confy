@@ -399,6 +399,15 @@ pub(crate) fn convert_string(
 
     // Decode the current scalar content into a plain Rust string.
     let content = decode_string_value(&value)?;
+    // `"\0"` and the like exist only in double quotes.
+    if value.text().to_string().starts_with('"')
+        && !matches!(target, KT::StringDouble)
+        && content.contains(|c| yaml_unprintable(c) && !matches!(c, '\n' | '\t'))
+    {
+        return Err(MutateError::Illegal(
+            "content holds a character only a double-quoted string can write".into(),
+        ));
+    }
 
     let new_value_text = match target {
         KT::StringPlain => {
@@ -638,7 +647,18 @@ pub(crate) fn entry_plain_value(entry: &SyntaxNode) -> Option<String> {
     decode_string_value(&value).ok()
 }
 
-/// Encode `content` for a double-quoted scalar (escape `"` and `\`, newlines→`\n`).
+/// A character YAML allows only as an escape in a double-quoted scalar (or, for
+/// tabs and line breaks, does not read as plain content).
+pub(crate) fn yaml_unprintable(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+        )
+}
+
+/// Encode `content` for a double-quoted scalar: `"`, `\`, and every character
+/// that cannot be written as itself.
 pub(crate) fn encode_double(content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     for c in content.chars() {
@@ -647,13 +667,18 @@ pub(crate) fn encode_double(content: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if yaml_unprintable(c) && (c as u32) < 0x100 => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c if yaml_unprintable(c) => out.push_str(&format!("\\u{:04x}", c as u32)),
             _ => out.push(c),
         }
     }
     out
 }
 
-/// Decode a double-quoted scalar's inner content (handle common escapes).
+/// Decode a double-quoted scalar's inner content (every YAML 1.2 escape).
 pub(crate) fn decode_double(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
@@ -664,6 +689,18 @@ pub(crate) fn decode_double(inner: &str) -> String {
                 Some('t') => out.push('\t'),
                 Some('"') => out.push('"'),
                 Some('\\') => out.push('\\'),
+                Some('0') => out.push('\0'),
+                Some('a') => out.push('\u{7}'),
+                Some('b') => out.push('\u{8}'),
+                Some('v') => out.push('\u{b}'),
+                Some('f') => out.push('\u{c}'),
+                Some('r') => out.push('\r'),
+                Some('e') => out.push('\u{1b}'),
+                Some(c @ (' ' | '/' | '\t')) => out.push(c),
+                Some('N') => out.push('\u{85}'),
+                Some('_') => out.push('\u{a0}'),
+                Some('L') => out.push('\u{2028}'),
+                Some('P') => out.push('\u{2029}'),
                 Some('x') => match decode_hex_escape('x', 2, &mut chars) {
                     Ok(ch) => out.push(ch),
                     Err(raw) => out.push_str(&raw),

@@ -72,6 +72,14 @@ pub fn value_to_json(value: &Value) -> Json {
         Value::Float(f) if f.is_finite() => {
             Number::from_f64(*f).map(Json::Number).unwrap_or(Json::Null)
         }
+        // `f64` is the widest number the validator takes: past it, the nearest.
+        Value::BigInt(n) | Value::Decimal(n) => n.parse::<u64>().map_or_else(
+            |_| {
+                let f = n.parse::<f64>().unwrap_or(0.0).clamp(f64::MIN, f64::MAX);
+                Number::from_f64(f).map_or(Json::Null, Json::Number)
+            },
+            Json::from,
+        ),
         Value::Float(f) => Json::String(if f.is_nan() {
             "nan".to_string()
         } else if *f > 0.0 {
@@ -109,24 +117,6 @@ pub fn value_to_json(value: &Value) -> Json {
 fn walk(node: &Node, value: &Value, pointer: &str, map: &mut PointerMap) -> Json {
     map.insert(pointer.to_string(), node.path.clone());
     match value {
-        Value::Null => Json::Null,
-        Value::Bool(b) => Json::Bool(*b),
-        Value::Int(i) => Json::Number(Number::from(*i)),
-        Value::Float(f) if f.is_finite() => {
-            Number::from_f64(*f).map(Json::Number).unwrap_or(Json::Null)
-        }
-        Value::Float(f) => Json::String(if f.is_nan() {
-            "nan".to_string()
-        } else if *f > 0.0 {
-            "inf".to_string()
-        } else {
-            "-inf".to_string()
-        }),
-        // TOML datetimes have no JSON Schema-native type: bridged as a string
-        // (RFC3339-shaped source text passes `format: date-time`/`date`/`time`
-        // checks as-is; a schema requiring `type: null` against a TOML node
-        // and other representation gaps are flagged by `validate.rs`, not here).
-        Value::Str(s) | Value::Datetime(s) => Json::String(s.clone()),
         Value::Seq(items) => {
             let mut arr = Vec::new();
             let mut idx = 0usize;
@@ -162,6 +152,11 @@ fn walk(node: &Node, value: &Value, pointer: &str, map: &mut PointerMap) -> Json
             }
             Json::Object(obj)
         }
+        // TOML datetimes have no JSON Schema-native type: bridged as a string
+        // (RFC3339-shaped source text passes `format: date-time`/`date`/`time`
+        // checks as-is; a schema requiring `type: null` against a TOML node
+        // and other representation gaps are flagged by `validate.rs`, not here).
+        scalar => value_to_json(scalar),
     }
 }
 

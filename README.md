@@ -45,7 +45,10 @@ data key is instead re-authored in the target format's own convention); notation
 **normalized to the target's default style with an up-front lossy-warning list** (on a TTY you
 confirm y/n, otherwise pass `--yes`). An **existing destination file is never overwritten
 silently** — same y/n confirmation, or `--yes`. A conversion **aborts and writes nothing** when the source
-holds something the target can't represent (`null` → TOML, or a YAML opaque node → any target).
+holds something the target can't represent (`null` → TOML, a list root → TOML, an empty list or bare
+value root → YAML, or a YAML opaque node → any target). Values stay exact, down to every digit of a
+number; the few that cannot (a date or `inf` in JSON, an integer beyond 64 bits in TOML) become strings
+and are on the warning list, as are comments the target has no place for.
 **The source file is never modified.** The same flow is available inside the TUI via `C`, from
 any row.
 

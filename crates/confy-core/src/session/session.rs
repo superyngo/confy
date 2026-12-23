@@ -2059,9 +2059,11 @@ impl Session {
         // tree_to_value_lenient`; `value_bridge` skips the same nodes). A
         // genuine lowering failure leaves the previous violation list rather
         // than silently clearing it.
-        let Ok((value, _warnings)) =
-            crate::model::convert::tree_to_value_lenient(&self.tree, doc.format())
-        else {
+        let Ok((value, _warnings)) = crate::model::convert::tree_to_value_lenient(
+            &self.tree,
+            doc.format(),
+            &doc.serialize(),
+        ) else {
             return;
         };
         let (projection, map) = crate::schema::value_bridge::bridge(&self.tree.root, &value);

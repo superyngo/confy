@@ -17,7 +17,7 @@ pub(crate) mod spans;
 // yaml/project.rs) keep their existing crate::model::yaml::edit::X paths --
 // pure code motion, the split shouldn't ripple into unrelated files.
 pub(crate) use block::parse_map_entry_fragment;
-pub(crate) use convert::decode_double;
+pub(crate) use convert::{decode_double, encode_double, yaml_unprintable};
 pub use mutations::serialize_fragment;
 
 use crate::model::document::{MutateError, Mutation};

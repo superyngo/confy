@@ -12,7 +12,12 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// An integer outside `i64`: its decimal digits, with a `-` when negative.
+    BigInt(String),
     Float(f64),
+    /// A float `f64` cannot hold exactly as written: its digits, in a spelling
+    /// JSON, TOML and YAML all accept.
+    Decimal(String),
     Str(String),
     /// A date/time, kept as its raw text (TOML-only origin). Renders verbatim
     /// into TOML and as a quoted string into JSON/YAML.

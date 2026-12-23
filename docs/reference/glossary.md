@@ -274,21 +274,23 @@ re-rendered in the target's **default style** — so it is deliberately **lossy 
 **up-front warning list**), but **comments carry across** with the target marker — except a
 **Schema hint**, which is recognized and re-authored in the target's own convention rather than
 carried across verbatim (see Schema hint, § Schema). A conversion **aborts** (writes nothing) when
-the source holds something the target cannot represent: a `null` into TOML, or a YAML **opaque
-node** into any target. The **source file is never modified**.
+the source holds something the target cannot represent: a `null` or a list root into TOML, an empty
+list or bare value root into YAML, or a YAML **opaque node** into any target. Every other value
+converts exactly or is on the warning list. The **source file is never modified**.
 _Avoid_: confusing this with **Kind switch** (`K`), which converts one node's *notation in place*
 within the same format.
 
 **ConvertWarning**:
 A structured, non-fatal advisory emitted during document **Conversion** to report a
-lossy style normalization (such as multiline strings flattened, non-decimal integers normalized to
-decimal, or dropped schema hints). Carried through the conversion pipeline as an enum and translated
+lossy style normalization (such as multiline strings flattened or non-decimal integers normalized to
+decimal) or a loss (a dropped schema hint or comment, a value written as a string). Carried through the conversion pipeline as an enum and translated
 at the UI edge via catalog keys (`core.convert.warn.*`).
 _Avoid_: —
 
 **Value** (neutral tree):
 The format-independent intermediate the conversion pipeline lowers to (`model/value.rs`):
-`Null/Bool/Int/Float/Str/Datetime` scalars plus ordered `Seq`/`Map` of `Item`s, where an `Item`
+`Null/Bool/Int/BigInt/Float/Decimal/Str/Datetime` scalars (`BigInt` and `Decimal` keep the digits
+`i64` and `f64` cannot) plus ordered `Seq`/`Map` of `Item`s, where an `Item`
 is either a standalone `Comment` or a `Node { key, value, trailing }`. It carries decoded data and
 confy's first-class comments (standalone + trailing) in document order, but **no source notation**
 — that is the point: rendering it re-imposes the target format's default style.

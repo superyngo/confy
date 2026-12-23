@@ -16,24 +16,23 @@ fn json(src: &str) -> serde_json::Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// The final newline is not compared: conversion drops it.
 #[test]
 fn a_block_scalar_is_plain_text() {
     for (src, want) in [
         (
             "msg: |\n  a [ b {\nto: alice, bob\n",
-            r#"{"msg": "a [ b {", "to": "alice, bob"}"#,
+            r#"{"msg": "a [ b {\n", "to": "alice, bob"}"#,
         ),
         (
             "s: |\n  ---\n  x\n  ---\nk: 1\n",
-            r#"{"s": "---\nx\n---", "k": 1}"#,
+            r#"{"s": "---\nx\n---\n", "k": 1}"#,
         ),
         (
             "- a: |\n    'x\n    # y\n  b: 2\n- |\n  - z: [\n- 3\n",
-            r#"[{"a": "'x\n# y", "b": 2}, "- z: [", 3]"#,
+            r#"[{"a": "'x\n# y\n", "b": 2}, "- z: [\n", 3]"#,
         ),
         // Less indented than the text, but still inside the dash.
-        ("- - |\n   x: [\n  - 1\n", r#"[["x: [", 1]]"#),
+        ("- - |\n   x: [\n  - 1\n", r#"[["x: [\n", 1]]"#),
     ] {
         let want: serde_json::Value = serde_json::from_str(want).unwrap();
         assert_eq!(json(src), want, "{src}");

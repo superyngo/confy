@@ -236,7 +236,7 @@ pub trait ConfigDocument: Sized {
         ),
         ConvertAbort,
     > {
-        crate::model::convert::tree_to_value(&self.project(), self.format())
+        crate::model::convert::tree_to_value(&self.project(), self.format(), &self.serialize())
     }
 }
 

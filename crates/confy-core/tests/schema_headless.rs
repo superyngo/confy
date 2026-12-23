@@ -1646,7 +1646,8 @@ fn bridge_skips_a_yaml_opaque_node_and_keeps_later_sibling_paths() {
     let doc = AnyDocument::from_str_as("a: &x 1\nb: 2\n", DocFormat::Yaml).unwrap();
     let tree = doc.project();
     let (value, _w) =
-        confy_core::model::convert::tree_to_value_lenient(&tree, DocFormat::Yaml).unwrap();
+        confy_core::model::convert::tree_to_value_lenient(&tree, DocFormat::Yaml, &doc.serialize())
+            .unwrap();
     let (json, map) = bridge(&tree.root, &value);
     assert_eq!(json, json!({ "b": 2 }), "the opaque entry is not projected");
     assert_eq!(map.resolve("/b"), Some(&vec![Seg::Key("b".into())]));
@@ -1660,7 +1661,8 @@ fn bridge_keeps_sequence_indices_aligned_past_an_opaque_element() {
     let doc = AnyDocument::from_str_as("arr:\n  - *pin\n  - 2\n", DocFormat::Yaml).unwrap();
     let tree = doc.project();
     let (value, _w) =
-        confy_core::model::convert::tree_to_value_lenient(&tree, DocFormat::Yaml).unwrap();
+        confy_core::model::convert::tree_to_value_lenient(&tree, DocFormat::Yaml, &doc.serialize())
+            .unwrap();
     let (json, map) = bridge(&tree.root, &value);
     assert_eq!(json, json!({ "arr": [2] }));
     assert_eq!(
