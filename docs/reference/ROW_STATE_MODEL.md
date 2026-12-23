@@ -46,13 +46,14 @@ mutating operations. The governing contract is `selected_paths()` (`session.rs`)
 active `Selection` **outranks the cursor** for every selection-aware op; when empty, the
 op falls back to the cursor singleton. `normalize()` drops any selected path that is a
 descendant of another selected one (§6.2 of the selection module), so an op never
-processes both a container and its own child.
+processes both a container and its own child. The paths come back in **document order**: a
+`Selection` is a hash set, so copy, cut and delete must not depend on its iteration order.
 
 Selection-aware ops, and what each leaves behind (the post-op guarantee):
 
 | Op | Reads | Post-op selection | Post-op cursor |
 |---|---|---|---|
-| Delete | `selected_paths()` | **Drops dead paths** — deleted paths are removed; co-selected paths that still resolve are kept. Positional paths shifted by a deleted sibling are dropped as unresolvable (under-select, never mis-select). | **Snaps to the deletion point** — the row that took the deleted rows' place, clamped to the last row when the tail was deleted. Live immediately; no host `compute_rows()` needed (calling it anyway is a no-op, since it only re-snaps an *unresolvable* cursor). Superseded the earlier vanish contract, where `cursor_row()` returned `None` until the host snapped and the fallback dumped the cursor on row 0. |
+| Delete | `selected_paths()` | **Cleared** — every selected node is gone, and a selected path that still resolves (`x[0]` after its element was deleted) now names a different node. On failure nothing is deleted and the selection stays. | **Snaps to the deletion point** — the row that took the deleted rows' place, clamped to the last row when the tail was deleted. Live immediately; no host `compute_rows()` needed (calling it anyway is a no-op, since it only re-snaps an *unresolvable* cursor). Superseded the earlier vanish contract, where `cursor_row()` returned `None` until the host snapped and the fallback dumped the cursor on row 0. |
 | Copy / Cut | `selected_paths()` | Untouched — entering Clipboard-armed (state #4) froze it (§5/§1). | Unchanged. |
 | Remark (`r`) | `selected_paths()` (deepest-first order is irrelevant; **top-down row order** is what matters, see below) | **Remapped onto the remark's post-image** — see the three shapes below. With an empty `Selection`, the cursor fallback applies and `do_remark`'s own row re-anchor suffices. | Anchored to the topmost remapped row when a selection was active; `do_remark`'s index re-anchor otherwise. |
 | Rename | `remap_prefix` | **Remapped** — any selected path under the renamed prefix follows it (`selection.rs`). | Remapped at each rename call site, mirroring the selection. |

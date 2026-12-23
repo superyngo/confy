@@ -1,4 +1,4 @@
-//! `Mutation::Replace` and `Mutation::Delete` (plus the comment-token delete
+//! `Mutation::Replace` and `Mutation::Delete`/`DeleteMany` (plus the comment-token delete
 //! path) — split out of `json/edit.rs` (F6, 2026-09-09).
 
 use super::*;
@@ -73,12 +73,78 @@ pub(super) fn delete(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
     Ok(())
 }
 
+type Element = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
+
+/// The document text without the nodes at `paths`, all of them addressed in
+/// `syntax` as it stands. Nothing is spliced: a mutable rowan tree scans its
+/// live children on every step, which made one delete quadratic in the row count.
+pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<String, MutateError> {
+    struct Group {
+        children: Vec<Element>,
+        /// `(is a comment, start offset)`
+        targets: Vec<(bool, usize)>,
+    }
+    let start_of = |e: &Element| usize::from(e.text_range().start());
+    let (_, idx) = walk(syntax, "");
+    let mut by_path = std::collections::HashMap::new();
+    for (p, t) in &idx {
+        by_path.entry(p.as_slice()).or_insert(t);
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut group_of = std::collections::HashMap::new();
+    for path in paths {
+        if path.is_empty() {
+            return Err(MutateError::Unsupported);
+        }
+        let (is_comment, el): (bool, Element) =
+            match by_path.get(path.as_slice()).ok_or(MutateError::NotFound)? {
+                Target::Member(n) | Target::Element(n) => (false, n.clone().into()),
+                Target::Comment(t) | Target::Block(t) => (true, t.clone().into()),
+            };
+        let parent = el.parent().ok_or(MutateError::NotFound)?;
+        let g = *group_of.entry(parent.clone()).or_insert_with(|| {
+            groups.push(Group {
+                children: parent.children_with_tokens().collect(),
+                targets: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        groups[g].targets.push((is_comment, start_of(&el)));
+    }
+    let mut cuts = Vec::new();
+    for Group {
+        mut children,
+        mut targets,
+    } in groups
+    {
+        // Comments first: removing the key between two comments would join them
+        // into one block, and deleting the first would then take both.
+        targets.sort_unstable_by_key(|&(is_comment, at)| (!is_comment, std::cmp::Reverse(at)));
+        targets.dedup();
+        for (is_comment, at) in targets {
+            let i = children
+                .binary_search_by_key(&at, start_of)
+                .map_err(|_| MutateError::NotFound)?;
+            let (start, end) = if is_comment {
+                comment_span(&children, i)
+            } else {
+                let (start, end) = item_span(&children, i);
+                (start, past_trailing_comment(&children, end))
+            };
+            cuts.extend(children.drain(start..end).map(|e| {
+                let r = e.text_range();
+                (r.start().into(), r.end().into())
+            }));
+        }
+    }
+    Ok(crate::model::cuts::apply(&syntax.to_string(), cuts))
+}
+
 /// Delete a MEMBER or VALUE (array element) node from its parent, removing the
 /// associated comma and leading indent+newline so the result is well-formed.
 pub(super) fn delete_item(node: &SyntaxNode) {
     let parent = node.parent().expect("node has parent");
     let children: Vec<_> = parent.children_with_tokens().collect();
-    let n = children.len();
 
     // Find `node`'s index in children_with_tokens (by identity).
     let node_idx = children
@@ -89,6 +155,15 @@ pub(super) fn delete_item(node: &SyntaxNode) {
         })
         .expect("node is child of parent");
 
+    let (start, end) = item_span(&children, node_idx);
+    parent.splice_children(start..end, vec![]);
+}
+
+/// The child range a member or array element at `node_idx` occupies: the node, its
+/// comma, and the newline + indent before it. Its trailing comment is not included
+/// (see [`past_trailing_comment`]).
+fn item_span(children: &[Element], node_idx: usize) -> (usize, usize) {
+    let n = children.len();
     let mut start = node_idx;
     let mut end = node_idx + 1; // exclusive
 
@@ -162,7 +237,21 @@ pub(super) fn delete_item(node: &SyntaxNode) {
         }
     }
 
-    parent.splice_children(start..end, vec![]);
+    (start, end)
+}
+
+/// `end`, moved past the `//` comment that follows it on the same line, if any:
+/// a deleted row takes its own trailing comment along.
+fn past_trailing_comment(children: &[Element], end: usize) -> usize {
+    let rest = &children[end..];
+    match rest
+        .iter()
+        .position(|e| e.kind() != SyntaxKind::WHITESPACE)
+        .filter(|&i| rest[i].kind() == SyntaxKind::LINE_COMMENT)
+    {
+        Some(i) => end + i + 1,
+        None => end,
+    }
 }
 
 /// Delete a standalone comment block (LINE_COMMENT or BLOCK_COMMENT token).
@@ -170,7 +259,6 @@ pub(super) fn delete_item(node: &SyntaxNode) {
 pub(super) fn delete_comment_tokens(first_tok: &SyntaxToken) {
     let parent = first_tok.parent().expect("parent");
     let children: Vec<_> = parent.children_with_tokens().collect();
-    let n = children.len();
 
     // Find the first token's index.
     let tok_idx = children
@@ -181,12 +269,19 @@ pub(super) fn delete_comment_tokens(first_tok: &SyntaxToken) {
         })
         .expect("token is child of parent");
 
+    let (start, end) = comment_span(&children, tok_idx);
+    parent.splice_children(start..end, vec![]);
+}
+
+/// The child range of the comment block starting at `tok_idx`.
+fn comment_span(children: &[Element], tok_idx: usize) -> (usize, usize) {
+    let n = children.len();
     let mut start = tok_idx;
     let mut end = tok_idx + 1;
 
     // Extend `end` forward over the entire LINE_COMMENT block (consecutive // lines
     // joined by NEWLINE + optional WHITESPACE) and a BLOCK_COMMENT's trailing NEWLINE.
-    if first_tok.kind() == SyntaxKind::LINE_COMMENT {
+    if children[tok_idx].kind() == SyntaxKind::LINE_COMMENT {
         // Walk forward consuming consecutive `// …` lines:
         // each NEWLINE followed by optional WHITESPACE + LINE_COMMENT extends the block.
         let mut scan = end;
@@ -246,5 +341,5 @@ pub(super) fn delete_comment_tokens(first_tok: &SyntaxToken) {
         }
     }
 
-    parent.splice_children(start..end, vec![]);
+    (start, end)
 }

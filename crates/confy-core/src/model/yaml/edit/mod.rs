@@ -23,7 +23,7 @@ use crate::model::document::{MutateError, Mutation};
 use crate::model::node::Seg;
 use crate::model::yaml::project::walk;
 use crate::model::yaml::syntax::SyntaxNode;
-use block::{delete, insert, replace};
+use block::{delete_many, insert, replace};
 use convert::convert_kind;
 use mutations::{
     edit_comment, insert_comment, move_nodes, remark, rename, set_trailing_blank_lines,
@@ -44,8 +44,7 @@ pub(crate) use resolve::extent_end_offset as trailing_blank_anchor;
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
 /// one anyway, and this re-parse already produces exactly that — so the caller
 /// commits these instead of repeating the serialize + parse.
-pub(crate) fn validate_semantics(tree: &SyntaxNode) -> Result<(SyntaxNode, String), MutateError> {
-    let text = tree.to_string();
+pub(crate) fn validate_semantics(text: String) -> Result<(SyntaxNode, String), MutateError> {
     let green = crate::model::yaml::parse::parse(&text).map_err(MutateError::Illegal)?;
     let reparsed = SyntaxNode::new_root(green);
     // Re-walk and check for duplicate keys at every mapping level.
@@ -74,6 +73,7 @@ pub(crate) fn check_duplicate_keys(nodes: &[crate::model::node::Node]) -> Result
 pub(crate) fn mutation_paths(m: &Mutation) -> Vec<&Vec<Seg>> {
     match m {
         Mutation::Delete { path } => vec![path],
+        Mutation::DeleteMany { paths } => paths.iter().collect(),
         Mutation::Insert { target, .. } => vec![&target.parent],
         Mutation::Replace { path, .. } => vec![path],
         Mutation::Rename { path, .. } => vec![path],
@@ -97,6 +97,13 @@ pub(crate) fn mutation_paths(m: &Mutation) -> Vec<&Vec<Seg>> {
 /// serialization — both produced by the single serialize + re-parse that
 /// `validate_semantics` needs anyway, so the caller repeats neither.
 pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), MutateError> {
+    // Deletes cut text out of the original, so they need no mutable tree; they
+    // run their own opaque check.
+    let m = match m {
+        Mutation::Delete { path } => return validate_semantics(delete_many(syntax, &[path])?),
+        Mutation::DeleteMany { paths } => return validate_semantics(delete_many(syntax, &paths)?),
+        m => m,
+    };
     // One projection walk shared by the opaque pre-check and every variant's
     // initial (pre-mutation) resolve. Built on the clone so `Target`s point into
     // the tree the splices mutate. Post-splice lookups still re-resolve — the
@@ -113,7 +120,7 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
 
     match m {
         Mutation::Replace { path, fragment } => replace(&tree, &idx, &path, &fragment)?,
-        Mutation::Delete { path } => delete(&tree, &idx, &path)?,
+        Mutation::Delete { .. } | Mutation::DeleteMany { .. } => unreachable!("handled above"),
         Mutation::Insert {
             target,
             fragment,
@@ -143,7 +150,7 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
             set_trailing_blank_lines(&tree, &idx, &path, n)?
         }
     }
-    validate_semantics(&tree)
+    validate_semantics(tree.to_string())
 }
 
 // ── Test helpers (pub(crate) so later chunk tests can import them) ────────────

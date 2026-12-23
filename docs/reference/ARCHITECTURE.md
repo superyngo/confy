@@ -55,6 +55,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
     blank_lines.rs the one format-neutral trailing-blank-run text splice
                    (measure/count_after/splice), shared by all three backends'
                    SetTrailingBlankLines
+    cuts.rs        the text half of a batch delete: remove a set of byte ranges in one pass
     block_splice.rs splice_spans: the format-agnostic multi-span text splice a **Block** commit
                    runs — later spans cut in reverse document order, the replacement text
                    inserted at the first, then committed as one `Replace { path: [] }`
@@ -91,7 +92,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    fragment serialization), fragment.rs (fragment parsing/adaptation +
                    trailing-comment extraction), container.rs (destination OBJECT/ARRAY
                    lookup, item read-back, inline/multiline rebuild + indent detection),
-                   replace_delete.rs (Replace/Delete), insert.rs (Insert/Move),
+                   replace_delete.rs (Replace/Delete/DeleteMany), insert.rs (Insert/Move),
                    mutations.rs (Rename/Remark/EditComment/InsertComment/
                    SetTrailingComment/SetTrailingBlankLines + extent helpers),
                    convert.rs (ConvertKind: Inline↔Multiline, float Plain↔Exponent),

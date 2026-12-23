@@ -35,8 +35,7 @@ use crate::model::node::Seg;
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
 /// one anyway, and this re-parse already produces exactly that — so the caller
 /// commits these instead of repeating the serialize + parse.
-fn validate_semantics(tree: &SyntaxNode) -> Result<(SyntaxNode, String), MutateError> {
-    let text = tree.to_string();
+fn validate_semantics(text: String) -> Result<(SyntaxNode, String), MutateError> {
     let green = crate::model::json::parse::parse(&text).map_err(MutateError::Illegal)?;
     let reparsed = SyntaxNode::new_root(green);
     for obj in reparsed
@@ -65,7 +64,8 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
     let tree = syntax.clone_for_update();
     match m {
         Mutation::Replace { path, fragment } => replace(&tree, &path, &fragment)?,
-        Mutation::Delete { path } => delete(&tree, &path)?,
+        Mutation::Delete { path } => return validate_semantics(delete_many(syntax, &[path])?),
+        Mutation::DeleteMany { paths } => return validate_semantics(delete_many(syntax, &paths)?),
         Mutation::Insert {
             target,
             fragment,
@@ -93,7 +93,7 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
         }
         Mutation::SetTrailingBlankLines { path, n } => set_trailing_blank_lines(&tree, &path, n)?,
     }
-    validate_semantics(&tree)
+    validate_semantics(tree.to_string())
 }
 
 #[cfg(test)]

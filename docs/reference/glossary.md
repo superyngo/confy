@@ -373,7 +373,7 @@ plus a 0-based child `index` (`Target { parent, index }`). Resolved from a user-
 _Avoid_: —
 
 **Mutation**:
-An atomic structural edit dispatched to a `ConfigDocument`. Variants cover `Delete`, `Insert`,
+An atomic structural edit dispatched to a `ConfigDocument`. Variants cover `Delete`, `DeleteMany`, `Insert`,
 `Replace`, `Rename`, `Remark`, `EditComment`, `Move`, `InsertComment`, `ConvertKind`,
 `SetTrailingComment`, and `SetTrailingBlankLines`. Every mutation is validated before commit on a
 speculative copy and leaves the document untouched on failure. Per-variant mechanics and legality

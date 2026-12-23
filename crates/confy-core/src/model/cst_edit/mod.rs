@@ -41,7 +41,7 @@ use rename::rename;
 /// mutation itself splices at.
 pub(crate) use replace_delete::extent_end_offset as trailing_blank_anchor;
 use replace_delete::{
-    delete, edit_comment, extent_end_offset, insert_comment, remark, reparse_document,
+    delete_many, edit_comment, extent_end_offset, insert_comment, remark, reparse_document,
     replace_value, section_text, set_trailing_comment, table_fragment,
 };
 use taplo::rowan::NodeOrToken;
@@ -89,8 +89,10 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             tree
         }
         Mutation::Delete { path } => {
-            delete(&tree, &path)?;
-            tree
+            return finish(delete_many(syntax, &[path])?);
+        }
+        Mutation::DeleteMany { paths } => {
+            return finish(delete_many(syntax, &paths)?);
         }
         Mutation::InsertComment { target, text } => {
             insert_comment(&tree, &target, &text)?;
@@ -140,10 +142,14 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             reparse_document(&crate::model::blank_lines::splice(&text, end, n))?
         }
     };
+    finish(result.to_string())
+}
+
+/// Validate an edited document's text and hand back the normalized tree with it.
+fn finish(text: String) -> Result<(SyntaxNode, String), MutateError> {
     // One serialize, one parse, used for both the DOM check and the normalized
     // tree the caller commits. Cloning `Parse` only bumps the green node's
     // refcount, so both consuming views are effectively free.
-    let text = result.to_string();
     let parse = taplo::parser::parse(&text);
     validate_dom(parse.clone().into_dom())?;
     Ok((parse.into_syntax(), text))

@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: turn the checks back on and test before every release. Rust CI installs the Linux libraries confy-tauri needs, VS Code CI moves to Node 22, and the path filters cover confy-core, Cargo.lock and web/types.ts. Rust CI and release.yml share the `rust-checks` action, and the publish job needs it; the release dry run builds again (audit H13, B19)
 - docs: close step 2 of the 2026-12-23 audit in the backlog. B19 and B20 move to Done as `D46` and `D47`, each with its closing commit
 - docs: track the VS Code extension's Dependabot alerts in the backlog. `B43` covers the 31 open alerts, all from the `@vscode/vsce` packaging tool
+- fix(delete): deleting several rows removes exactly the selected ones, in one edit. `Mutation::DeleteMany` resolves every path before cutting, so the wrong array elements no longer go; a failure changes nothing, the selection clears, copy and cut keep document order, and 200 of 8,000 JSON rows take 26 ms instead of 210 s. A deleted JSON row takes its trailing comment along (audit C2, M5, B4, B24)
 
 ### 2026-12-17
 

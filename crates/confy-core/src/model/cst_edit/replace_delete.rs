@@ -11,15 +11,15 @@ use super::dotted_table::{
 use super::move_paste::quote_key_seg;
 use super::rename::is_key_seg;
 use super::tree_nav::{
-    comment_block_range, extend_over_newline, is_scalar_kind, next_is_header, node_at,
-    resolve_insert_at, retract_over_line_indent,
+    comment_block_range, comment_block_range_in, extend_over_newline, extend_over_newline_in,
+    is_scalar_kind, next_is_header, node_at, resolve_insert_at, retract_over_line_indent,
 };
 
 use crate::model::cst_project::{header_path, walk, CstIndex, Target};
 use crate::model::document::{MutateError, Target as InsTarget};
 use crate::model::node::{Node, NodeKind, Seg};
 use taplo::rowan::NodeOrToken;
-use taplo::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use taplo::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// The source text of a `[table]` / `[[aot]]` section starting at `header_idx`,
 /// trimmed of a leading blank separator.
@@ -644,6 +644,127 @@ pub(crate) fn edit_comment(tree: &SyntaxNode, path: &[Seg], text: &str) -> Resul
     Ok(())
 }
 
+/// The document text without the nodes at `paths`, all of them addressed in
+/// `syntax` as it stands. Covers the same extents as [`delete`], which `Move`
+/// uses on its mutable tree.
+pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<String, MutateError> {
+    let (proj, idx) = walk(syntax, "");
+    let mut by_path = std::collections::HashMap::new();
+    for (p, t) in &idx {
+        by_path.entry(p.as_slice()).or_insert(t);
+    }
+    let full = syntax.to_string();
+    let start_of = |e: &SyntaxElement| usize::from(e.text_range().start());
+    let root: Vec<SyntaxElement> = syntax.children_with_tokens().collect();
+    // Ranges of ROOT children (whole lines and sections) never affect each other.
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    // Items of an array or inline table share separators, so those are removed
+    // one after another from the collection's child list:
+    // `(is a comment, start offset)`.
+    let mut nested: std::collections::HashMap<SyntaxNode, Vec<(bool, usize)>> = Default::default();
+    for path in paths {
+        if path.is_empty() {
+            return Err(MutateError::Unsupported);
+        }
+        if matches!(path.last(), Some(Seg::Key(_)))
+            && node_at(&proj.root, path).is_some_and(|n| matches!(n.kind, NodeKind::Table))
+        {
+            let spans = table_member_spans(&idx, path);
+            if !spans.is_empty() {
+                lines.extend(spans.iter().map(|s| match s {
+                    MemberSpan::Entry(e) => {
+                        (e.index(), extend_over_newline_in(&root, e.index() + 1))
+                    }
+                    MemberSpan::Section(h) => (h.index(), section_end_strict_from(h)),
+                }));
+                continue;
+            }
+            if inline_ancestor_len(&proj.root, path).is_some() {
+                let members = inline_member_entries(&idx, path);
+                if !members.is_empty() {
+                    for m in members {
+                        let parent = m.parent().ok_or(MutateError::NotFound)?;
+                        let at = m.text_range().start().into();
+                        nested.entry(parent).or_default().push((false, at));
+                    }
+                    continue;
+                }
+            }
+        }
+        match by_path.get(path.as_slice()).ok_or(MutateError::NotFound)? {
+            Target::Comment(first) => {
+                let parent = first.parent().ok_or(MutateError::NotFound)?;
+                if parent == *syntax {
+                    lines.push(comment_lines(&root, first.index()));
+                } else {
+                    let at = first.text_range().start().into();
+                    nested.entry(parent).or_default().push((true, at));
+                }
+            }
+            Target::Entry(n) | Target::ArrayElement(n) => {
+                let parent = n.parent().ok_or(MutateError::NotFound)?;
+                match parent.kind() {
+                    SyntaxKind::ROOT => {
+                        lines.push((n.index(), extend_over_newline_in(&root, n.index() + 1)))
+                    }
+                    SyntaxKind::INLINE_TABLE | SyntaxKind::ARRAY => {
+                        let at = n.text_range().start().into();
+                        nested.entry(parent).or_default().push((false, at));
+                    }
+                    _ => return Err(MutateError::Unsupported),
+                }
+            }
+            Target::AotGroup => lines.extend(
+                root.iter()
+                    .filter_map(|e| e.as_node())
+                    .filter(|n| {
+                        n.kind() == SyntaxKind::TABLE_ARRAY_HEADER && header_path(n) == *path
+                    })
+                    .map(|n| (n.index(), section_end_strict_from(n))),
+            ),
+            Target::Header(h) => lines.push((h.index(), section_end_from(h, path))),
+            Target::AotEntry(h) => lines.push((h.index(), aot_entry_end_from(h, &header_path(h)))),
+        }
+    }
+    let offset = |i: usize| root.get(i).map_or(full.len(), start_of);
+    let mut cuts: Vec<(usize, usize)> = lines
+        .into_iter()
+        .map(|(start, end)| (offset(start), offset(end)))
+        .collect();
+    for (parent, mut targets) in nested {
+        let mut els: Vec<SyntaxElement> = parent.children_with_tokens().collect();
+        // Comments first: removing the element between two comments would join
+        // them into one block, and deleting the first would then take both.
+        targets.sort_unstable_by_key(|&(is_comment, at)| (!is_comment, std::cmp::Reverse(at)));
+        targets.dedup();
+        for (is_comment, at) in targets {
+            let i = els
+                .binary_search_by_key(&at, start_of)
+                .map_err(|_| MutateError::NotFound)?;
+            let (start, end) = if is_comment {
+                comment_lines(&els, i)
+            } else {
+                seq_element_span(&els, i)
+            };
+            cuts.extend(els.drain(start..end).map(|e| {
+                let r = e.text_range();
+                (r.start().into(), r.end().into())
+            }));
+        }
+    }
+    Ok(crate::model::cuts::apply(&full, cuts))
+}
+
+/// The child range of the comment block starting at `first`, with its line indent
+/// and closing newline.
+fn comment_lines(els: &[SyntaxElement], first: usize) -> (usize, usize) {
+    let (start, end) = comment_block_range_in(els, first);
+    (
+        retract_over_line_indent(els, start),
+        extend_over_newline_in(els, end),
+    )
+}
+
 /// Delete the node at `path`. A keyed entry (leaf / array / inline table) at the
 /// document or table scope is removed with its trailing newline; a comment block is
 /// removed with its trailing newline. Because comments are independent nodes now,
@@ -705,9 +826,8 @@ pub(crate) fn delete(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
     match target {
         Target::Comment(first) => {
             let parent = first.parent().ok_or(MutateError::NotFound)?;
-            let (start, end) = comment_block_range(&parent, &first);
-            let start = retract_over_line_indent(&parent, start);
-            let end = extend_over_newline(&parent, end);
+            let els: Vec<_> = parent.children_with_tokens().collect();
+            let (start, end) = comment_lines(&els, first.index());
             parent.splice_children(start..end, vec![]);
             Ok(())
         }
@@ -934,6 +1054,12 @@ pub(crate) fn section_end(tree: &SyntaxNode, t_path: &[Seg], header_idx: usize) 
 /// newline, which the `]` still needs.
 pub(crate) fn delete_seq_element(arr: &SyntaxNode, vi: usize) {
     let els: Vec<_> = arr.children_with_tokens().collect();
+    let (start, end) = seq_element_span(&els, vi);
+    arr.splice_children(start..end, vec![]);
+}
+
+/// The child range [`delete_seq_element`] removes.
+fn seq_element_span(els: &[SyntaxElement], vi: usize) -> (usize, usize) {
     let is_comma = |i: usize| matches!(els.get(i), Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::COMMA);
     let is_trivia = |i: usize| {
         matches!(els.get(i), Some(NodeOrToken::Token(t))
@@ -968,8 +1094,7 @@ pub(crate) fn delete_seq_element(arr: &SyntaxNode, vi: usize) {
                 start -= 1;
             }
         }
-        arr.splice_children(start..end, vec![]);
-        return;
+        return (start, end);
     }
     // Last element: take the preceding comma + trivia.
     let mut start = vi;
@@ -979,7 +1104,7 @@ pub(crate) fn delete_seq_element(arr: &SyntaxNode, vi: usize) {
     if start > 0 && is_comma(start - 1) {
         start -= 1;
     }
-    arr.splice_children(start..vi + 1, vec![]);
+    (start, vi + 1)
 }
 
 /// Insert a standalone comment line into a *multiline* array at the projected

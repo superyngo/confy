@@ -15,7 +15,7 @@ use crate::session::state::{
 };
 use crate::session::type_filter::TypeFilter;
 use crate::session::view::{ChildView, OutlineNode, ViewRow};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub struct Session {
     pub doc: Option<AnyDocument>,
@@ -1820,8 +1820,28 @@ impl Session {
         if self.selection.is_empty() {
             return self.cursor_row().map(|r| vec![r.path]).unwrap_or_default();
         }
-        let paths: Vec<Path> = self.selection.iter().collect();
-        crate::session::selection::normalize(paths)
+        self.in_document_order(crate::session::selection::normalize(
+            self.selection.iter().collect(),
+        ))
+    }
+
+    /// `paths` in the order their nodes appear in the document (a `Selection` is
+    /// a hash set, so its own order is random). Paths that don't resolve go last.
+    pub(crate) fn in_document_order(&self, mut paths: Vec<Path>) -> Vec<Path> {
+        fn walk(node: &Node, wanted: &HashSet<Path>, rank: &mut HashMap<Path, usize>) {
+            if wanted.contains(&node.path) {
+                rank.insert(node.path.clone(), rank.len());
+            }
+            for child in &node.children {
+                walk(child, wanted, rank);
+            }
+        }
+        if paths.len() > 1 {
+            let mut rank = HashMap::new();
+            walk(&self.tree.root, &paths.iter().cloned().collect(), &mut rank);
+            paths.sort_by_key(|p| rank.get(p).copied().unwrap_or(usize::MAX));
+        }
+        paths
     }
 
     pub(crate) fn cursor_is_read_only(&self) -> bool {

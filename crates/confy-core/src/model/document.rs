@@ -288,6 +288,12 @@ pub enum Mutation {
     Delete {
         path: Path,
     },
+    /// Delete several nodes as one edit. Every path addresses the document as it
+    /// is *before* the edit, so the order of `paths` never matters; if any of
+    /// them can't be deleted, none is.
+    DeleteMany {
+        paths: Vec<Path>,
+    },
     Insert {
         target: Target,
         fragment: String,

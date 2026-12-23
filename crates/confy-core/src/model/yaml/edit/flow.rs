@@ -237,6 +237,35 @@ pub(crate) fn replace_flow_entry(
     commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
+/// The byte ranges that remove items `ords` from a flow collection, each with one
+/// separator: the one after it, or the one before it when nothing after it survives.
+pub(crate) fn flow_item_cuts(
+    tree_text: &str,
+    flow: &SyntaxNode,
+    ords: &[usize],
+) -> Result<Vec<(usize, usize)>, MutateError> {
+    let spans = flow_item_spans(tree_text, flow);
+    if ords.iter().any(|&o| o >= spans.len()) {
+        return Err(MutateError::NotFound);
+    }
+    let gone: std::collections::HashSet<usize> = ords.iter().copied().collect();
+    let Some(last_kept) = (0..spans.len()).rev().find(|i| !gone.contains(i)) else {
+        // Nothing survives: empty the brackets, padding included.
+        let r = flow.text_range();
+        let (start, end) = (usize::from(r.start()), usize::from(r.end()));
+        return Ok(vec![(start + 1, end - 1)]);
+    };
+    let mut cuts: Vec<(usize, usize)> = gone
+        .iter()
+        .filter(|&&i| i < last_kept)
+        .map(|&i| (spans[i].0, spans[i + 1].0))
+        .collect();
+    if last_kept + 1 < spans.len() {
+        cuts.push((spans[last_kept].1, spans[spans.len() - 1].1));
+    }
+    Ok(cuts)
+}
+
 /// Delete a flow-map member by rebuilding the `{…}` without it.
 pub(crate) fn delete_flow_member(
     tree: &SyntaxNode,

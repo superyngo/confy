@@ -3,14 +3,14 @@
 //! split out of `yaml/edit.rs` (Task 15, 2026-08-11 audit remediation).
 
 use super::flow::{
-    delete_flow_member, delete_flow_seq_element, flow_seq_element_node, insert_flow,
-    replace_flow_entry, replace_flow_seq_element,
+    delete_flow_member, delete_flow_seq_element, flow_item_cuts, flow_seq_element_node,
+    insert_flow, replace_flow_entry, replace_flow_seq_element,
 };
 use super::mutations::comment_block_bounds;
 use super::resolve::{reindent, resolve_in};
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::node::Seg;
-use crate::model::yaml::project::{entry_key_name, Target, YamlIndex};
+use crate::model::yaml::project::{entry_key_name, walk, Target, YamlIndex};
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
 /// Replace the value at `path` with `fragment`.
@@ -405,6 +405,64 @@ pub(crate) fn parse_value_fragment(fragment: &str) -> Result<SyntaxNode, MutateE
         ));
     }
     Ok(value.clone_for_update())
+}
+
+/// The document text without the nodes at `paths`, all of them addressed in
+/// `syntax` as it stands. A read-only (opaque) node anywhere in the set refuses
+/// the whole set.
+pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<String, MutateError> {
+    let (_, idx) = walk(syntax, "");
+    let mut by_path = std::collections::HashMap::new();
+    for (p, t) in &idx {
+        by_path.entry(p.as_slice()).or_insert(t);
+    }
+    let full = syntax.to_string();
+    let mut cuts = Vec::new();
+    // Flow collections lose their items together: which separator goes with an
+    // item depends on which of its neighbours survive.
+    let mut flows: std::collections::HashMap<SyntaxNode, Vec<usize>> = Default::default();
+    for path in paths {
+        if path.is_empty()
+            || (1..path.len())
+                .any(|len| matches!(by_path.get(&path[..len]), Some(Target::Opaque(_))))
+        {
+            return Err(MutateError::Unsupported);
+        }
+        match by_path.get(path.as_slice()).ok_or(MutateError::NotFound)? {
+            Target::Opaque(_) => return Err(MutateError::Unsupported),
+            Target::MapEntry(e) | Target::Element(e) if entry_has_opaque_value(e) => {
+                return Err(MutateError::Unsupported)
+            }
+            Target::MapEntry(e) if e.kind() == SyntaxKind::FLOW_ENTRY => {
+                let flow = e.parent().ok_or(MutateError::NotFound)?;
+                let ord = flow
+                    .children()
+                    .filter(|c| c.kind() == SyntaxKind::FLOW_ENTRY)
+                    .position(|c| &c == e)
+                    .ok_or(MutateError::NotFound)?;
+                flows.entry(flow).or_default().push(ord);
+            }
+            // A flow-seq element's target is the whole FLOW_SEQ; its ordinal is
+            // the path's trailing index.
+            Target::Element(e) if e.kind() == SyntaxKind::FLOW_SEQ => match path.last() {
+                Some(Seg::Index(ord)) => flows.entry(e.clone()).or_default().push(*ord),
+                _ => return Err(MutateError::NotFound),
+            },
+            // A MAP_ENTRY / SEQ_ENTRY includes its own NEWLINE.
+            Target::MapEntry(e) | Target::Element(e) => {
+                let r = e.text_range();
+                cuts.push((r.start().into(), r.end().into()));
+            }
+            Target::Comment(first) => {
+                let (start, end, _) = comment_block_bounds(first);
+                cuts.push((start, end));
+            }
+        }
+    }
+    for (flow, ords) in flows {
+        cuts.extend(flow_item_cuts(&full, &flow, &ords)?);
+    }
+    Ok(crate::model::cuts::apply(&full, cuts))
 }
 
 /// Delete a map entry, sequence element, or standalone comment block.

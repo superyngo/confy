@@ -5,6 +5,7 @@ pub mod convert;
 pub mod cst_doc;
 pub mod cst_edit;
 pub mod cst_project;
+pub(crate) mod cuts;
 pub mod document;
 pub mod json;
 pub(crate) mod kind_label;

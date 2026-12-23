@@ -24,8 +24,6 @@ impl Session {
         if self.guard_root_operand(&paths) || paths.is_empty() {
             return;
         }
-        let mut paths = paths;
-        paths.sort_by_key(|b| std::cmp::Reverse(b.len()));
         // Row index of the topmost deletion target — the cursor snaps back
         // here below when its own path was among the deleted nodes. Without
         // this, `compute_rows` sees an unresolvable cursor and falls back to
@@ -42,32 +40,26 @@ impl Session {
             Some(d) => d,
             None => return,
         };
-        let mut text = String::new();
-        for p in &paths {
-            match doc.apply(Mutation::Delete { path: p.clone() }) {
-                Ok(t) => text = t,
-                Err(e) => {
-                    self.set_notice(Notice::core(
-                        self.lang,
-                        "core.delete.error",
-                        &[&e.to_string()],
-                    ));
-                    return;
-                }
+        // One edit for the whole set: every path addresses the document before
+        // the delete, and a failure leaves it untouched.
+        let text = match doc.apply(Mutation::DeleteMany { paths }) {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_notice(Notice::core(
+                    self.lang,
+                    "core.delete.error",
+                    &[&e.to_string()],
+                ));
+                return;
             }
-        }
+        };
         self.on_mutation_success(None, text);
-        // Drop selected paths that no longer resolve — deleted nodes must not
-        // leave a dead selection that silently blocks the next operation
-        // (copy/remark/paste all read `selected_paths()`). Co-selected paths
-        // that still resolve are kept; positional paths below a deleted
-        // sibling may shift index and are dropped as unresolvable.
+        // Everything selected is gone. A selected path may still *resolve* —
+        // `x[0]` is now the element that moved up — so keeping it would aim the
+        // next operation at a node the user never picked.
+        self.selection.clear();
+        self.last_action_was_shift_select = false;
         let rows = self.visible_rows();
-        let alive: Vec<Path> = self
-            .selection
-            .iter()
-            .filter(|p| rows.iter().any(|r| r.path == **p))
-            .collect();
         // Snap the cursor back to where the deletion started. `first_idx` is a
         // pre-delete row index, so clamp it to the shortened list; deleting the
         // tail lands on the new last row, and deleting everything leaves the
@@ -76,12 +68,6 @@ impl Session {
             if let Some(i) = first_idx {
                 self.cursor = rows[i.min(rows.len() - 1)].path.clone();
             }
-        }
-        if alive.is_empty() {
-            self.selection.clear();
-            self.last_action_was_shift_select = false;
-        } else {
-            self.selection.set_all(alive);
         }
     }
 
@@ -185,7 +171,7 @@ impl Session {
         if self.doc.is_none() {
             return;
         }
-        let sources = crate::session::selection::normalize(sources);
+        let sources = self.in_document_order(crate::session::selection::normalize(sources));
         if sources.is_empty() {
             return;
         }

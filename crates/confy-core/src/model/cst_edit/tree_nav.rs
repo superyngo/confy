@@ -6,7 +6,7 @@ use crate::model::cst_project::{CstIndex, Target};
 use crate::model::document::{MutateError, Target as InsTarget};
 use crate::model::node::{Node, Seg};
 use taplo::rowan::NodeOrToken;
-use taplo::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use taplo::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// The parent node of the node at `path`, plus the node itself, in the projection.
 pub(crate) fn find_parent<'a>(root: &'a Node, path: &[Seg]) -> Option<(&'a Node, &'a Node)> {
@@ -216,7 +216,11 @@ pub(crate) fn next_is_header(parent: &SyntaxNode, at: usize) -> bool {
 /// If the element at `at` is a `NEWLINE`, return `at + 1` (so a splice consumes it),
 /// else `at`.
 pub(crate) fn extend_over_newline(parent: &SyntaxNode, at: usize) -> usize {
-    let els: Vec<_> = parent.children_with_tokens().collect();
+    extend_over_newline_in(&parent.children_with_tokens().collect::<Vec<_>>(), at)
+}
+
+/// [`extend_over_newline`] over an already collected child list.
+pub(crate) fn extend_over_newline_in(els: &[SyntaxElement], at: usize) -> usize {
     if matches!(els.get(at), Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::NEWLINE) {
         at + 1
     } else {
@@ -235,11 +239,10 @@ pub(crate) fn extend_over_newline(parent: &SyntaxNode, at: usize) -> usize {
 /// back as `    1,`). The `NEWLINE`/`[`/start-of-file guard is what keeps a
 /// *trailing* comment's separating space (`1, # one` — preceded by a `,`) out of
 /// the span.
-pub(crate) fn retract_over_line_indent(parent: &SyntaxNode, at: usize) -> usize {
+pub(crate) fn retract_over_line_indent(els: &[SyntaxElement], at: usize) -> usize {
     if at == 0 {
         return at;
     }
-    let els: Vec<_> = parent.children_with_tokens().collect();
     let is_ws = matches!(els.get(at - 1), Some(NodeOrToken::Token(t))
         if t.kind() == SyntaxKind::WHITESPACE);
     if !is_ws {
@@ -259,7 +262,12 @@ pub(crate) fn retract_over_line_indent(parent: &SyntaxNode, at: usize) -> usize 
 /// within `parent`: consecutive `COMMENT` tokens separated by single newlines.
 pub(crate) fn comment_block_range(parent: &SyntaxNode, first: &SyntaxToken) -> (usize, usize) {
     let els: Vec<_> = parent.children_with_tokens().collect();
-    let start = first.index();
+    comment_block_range_in(&els, first.index())
+}
+
+/// [`comment_block_range`] over an already collected child list, from the block's
+/// first token at `start`.
+pub(crate) fn comment_block_range_in(els: &[SyntaxElement], start: usize) -> (usize, usize) {
     let mut end = start + 1; // one past the first COMMENT
     let mut i = end;
     while i + 1 < els.len() {
