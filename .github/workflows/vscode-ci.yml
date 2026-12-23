@@ -9,9 +9,13 @@ on:
   push:
     paths:
       - "editors/vscode/**"
+      - "web/types.ts" # type-imported by the extension
+      - ".github/workflows/vscode-ci.yml"
   pull_request:
     paths:
       - "editors/vscode/**"
+      - "web/types.ts" # type-imported by the extension
+      - ".github/workflows/vscode-ci.yml"
 
 jobs:
   vscode:
@@ -21,7 +25,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          # 22+: the tests run with --experimental-strip-types
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: "editors/vscode/package-lock.json"
 

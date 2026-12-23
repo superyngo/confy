@@ -1,0 +1,47 @@
+name: Rust checks
+description: >
+  Format check, Clippy and the full workspace test suite on Linux. Shared by
+  rust-ci.yml and release.yml's test job, so a release is held to the same
+  checks as a push. `cargo audit` stays in rust-ci.yml only: a newly published
+  advisory should not block a release.
+
+inputs:
+  cache-key:
+    description: Swatinem/rust-cache key.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy, rustfmt
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.cache-key }}
+        cache-on-failure: true
+
+    # confy-tauri links GTK/WebKit on Linux. Retry loop: see release.yml's
+    # "Install musl tools".
+    - name: Install Tauri system libraries
+      shell: bash
+      run: |
+        for i in 1 2 3; do
+          sudo timeout 90 apt-get update && sudo timeout 180 apt-get install -y libwebkit2gtk-4.1-dev && exit 0
+          echo "apt-get attempt $i failed/timed out, retrying in 10s..."
+          sleep 10
+        done
+        exit 1
+
+    - name: Format check
+      shell: bash
+      run: cargo fmt --all --check
+
+    - name: Clippy
+      shell: bash
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+    - name: Test
+      shell: bash
+      run: cargo test --workspace

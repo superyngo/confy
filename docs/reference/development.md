@@ -39,6 +39,18 @@ no framework: each `*.spec.mjs` esbuild-bundles the TS module under test and tal
 flag the binary resolves the language from the *real* `~/.config/confy/config.toml`, so an
 unpinned English assertion passes in CI and fails on a zh-TW machine. MESSAGES.md §5.5.
 
+## CI
+
+Three workflows give feedback on pushes and PRs; none is a required check. `rust-ci.yml` runs
+`.github/actions/rust-checks` (Linux libraries, fmt, Clippy, `cargo test --workspace`) plus
+`cargo audit`; `web-ci.yml` runs `web/cf-build.sh`; `vscode-ci.yml` type-checks and tests the
+extension on Node 22.
+
+`release.yml` runs the same `rust-checks` action in its `test` job, and the publish job needs it,
+so a tag with a failing test publishes nothing. It does not run `cargo audit`: a new advisory shows
+up in Rust CI without blocking a release. `gh workflow run release.yml` is a dry run: it tests and
+builds every artifact and publishes nothing.
+
 ## Release process
 
 **Three version files + CHANGELOG must all move together for every release** —

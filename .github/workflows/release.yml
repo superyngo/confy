@@ -18,14 +18,15 @@ permissions:
 jobs:
   verify-versions:
     name: Verify version consistency
-    # Skip on workflow_dispatch dry runs (ref is a branch, not a release tag)
-    # — only a real vX.Y.Z tag push has a version to check files against.
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
+      # Skipped on workflow_dispatch dry runs: only a tag has a version to
+      # check. On the step, not the job: a skipped job would skip every job
+      # that needs it, and the dry run would build nothing.
       - name: Check all version files + CHANGELOG match the tag
+        if: github.ref_type == 'tag'
         run: |
           tag="${GITHUB_REF_NAME#v}"
           fail=0
@@ -47,6 +48,18 @@ jobs:
             fail=1
           fi
           exit $fail
+
+  # Runs beside the builds; the publish job needs it, so nothing ships untested.
+  test:
+    name: Test
+    needs: verify-versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/rust-checks
+        with:
+          cache-key: release-test
 
   build:
     name: Build ${{ matrix.target }}
@@ -296,7 +309,7 @@ jobs:
     name: Publish release
     # Dry runs (workflow_dispatch) stop after building; only tags publish.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, desktop]
+    needs: [test, build, desktop]
     runs-on: ubuntu-latest
     steps:
       # fetch-depth: 0 so the annotated tag message is available for the preamble.
