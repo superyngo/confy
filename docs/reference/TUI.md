@@ -389,15 +389,15 @@ selection paints no fill at all — only its `●` marker — so it composes wit
 insertion `Target` with `resolve_target` over `true_sibling_index` (position in the *full* tree, so
 FilterResults' hidden siblings don't skew it — the same helper is used by `add_node` and the
 collision-retry path). `do_paste` pairs each fragment with its source path and splits **node** vs
-**comment** entries (identified by `NodeKind::Comment`, not by the path). Nodes: **cut** routes
-through the atomic `Mutation::Move` (delete-before-reinsert on a scratch tree, committed only on
+**comment** entries (identified by `NodeKind::Comment`, not by the path). **Cut** sends both kinds
+through one atomic `Mutation::Move` (delete-before-reinsert on a scratch tree, committed only on
 success) so a same-scope reposition is a move, not a `Key already exists` collision; **copy** uses the
-per-fragment `Mutation::Insert` loop. **Moving or copying an array element out**, and **multiple
+per-fragment `Mutation::Insert` loop, then the comments. **Moving or copying an array element out**, and **multiple
 keyed nodes joined into one array/`[A/T]` element**, follow the forming rules in MUTATIONS.md's
 *Insert / move legality* table (helpers: `unpack_inline_table`/`wrap_keyed_as_inline_element`,
-`joinable_entry`, in `move_nodes`/`do_paste`/`insert`). Comments: a Comment node's fragment is its raw `# …` text, pasted
+`joinable_entry`, in `move_nodes`/`do_paste`/`insert`). Comments: a Comment node's fragment is its raw `# …` text, copied
 via `Mutation::InsertComment` (validates every line starts with `#`, splices the block in at the target
-child index, never collides); a cut deletes the source comment first, then inserts. A comment into a
+child index, never collides). A comment into a
 **single-line array** is no longer rejected: `InsertComment` upgrades the array to multiline (one
 element per line, exact element reprs kept) and then inserts — the TUI asks first via
 `Mode::Prompt(ArrayUpgrade)` (`y` re-issues `do_paste` with the upgrade allowed, `n` cancels keeping

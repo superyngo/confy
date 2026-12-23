@@ -45,12 +45,11 @@ pub(super) fn find_container(tree: &SyntaxNode, parent: &[Seg]) -> Result<Syntax
                     .ok_or(MutateError::NotFound)?
             }
             Seg::Index(i) => {
-                // Find the i-th VALUE child (array element).
-                let elem = container
-                    .children()
-                    .filter(|n| n.kind() == SyntaxKind::VALUE)
-                    .nth(*i)
-                    .ok_or(MutateError::NotFound)?;
+                // An index counts comments too, like the items do.
+                let elem = match collect_items_with_anchors(&container).into_iter().nth(*i) {
+                    Some((_, rowan::NodeOrToken::Node(n))) if n.kind() == SyntaxKind::VALUE => n,
+                    _ => return Err(MutateError::NotFound),
+                };
                 elem.children()
                     .find(|n| matches!(n.kind(), SyntaxKind::OBJECT | SyntaxKind::ARRAY))
                     .ok_or(MutateError::NotFound)?
@@ -190,15 +189,41 @@ pub(super) fn existing_object_keys(container: &SyntaxNode) -> Vec<String> {
 /// Rebuild a MULTILINE container (object or array) from item strings.
 /// Detects indent from the first existing member and the container's own closing indent.
 pub(super) fn rebuild_multiline(container: &SyntaxNode, items: &[String]) -> String {
+    multiline_text(
+        container.kind() == SyntaxKind::OBJECT,
+        items,
+        &detect_indent(container),
+        &detect_close_indent(container),
+    )
+}
+
+/// Lay a one-line container out over several lines, indented from the line it
+/// starts on by the document's own step.
+fn spread(container: &SyntaxNode, items: &[String]) -> String {
+    let root = container
+        .ancestors()
+        .last()
+        .expect("a node is its own ancestor");
+    let text = root.text().to_string();
+    let indent_of = |line: &str| line[..line.len() - line.trim_start().len()].to_string();
+    let before = &text[..usize::from(container.text_range().start())];
+    let close = indent_of(&before[before.rfind('\n').map_or(0, |i| i + 1)..]);
+    let step = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(indent_of)
+        .find(|i| !i.is_empty())
+        .unwrap_or_else(|| "  ".to_string());
     let is_object = container.kind() == SyntaxKind::OBJECT;
+    multiline_text(is_object, items, &format!("{close}{step}"), &close)
+}
 
-    // Detect the indent used by existing items (look at first MEMBER/VALUE's
-    // leading whitespace from the container's text).
-    let item_indent = detect_indent(container);
-
-    // Detect the closing brace/bracket indent (the whitespace before R_BRACE/R_BRACK).
-    let close_indent = detect_close_indent(container);
-
+fn multiline_text(
+    is_object: bool,
+    items: &[String],
+    item_indent: &str,
+    close_indent: &str,
+) -> String {
     // Build the container content. Comments never get commas; non-comment items
     // get a comma if the *next* non-comment item exists.
     let mut lines: Vec<String> = Vec::new();
@@ -207,7 +232,8 @@ pub(super) fn rebuild_multiline(container: &SyntaxNode, items: &[String]) -> Str
             // Comments are emitted as-is, one line per item (no comma). A
             // blank separator line inside the block stays *empty* — indenting
             // it would write trailing whitespace no author typed.
-            for line in item.lines() {
+            // A `//` that shared a block comment's line stays beside it.
+            for line in item.replace(TRAILING_MARKER, "  ").lines() {
                 if line.trim().is_empty() {
                     lines.push(String::new());
                 } else {
@@ -293,6 +319,19 @@ pub(super) fn detect_indent(container: &SyntaxNode) -> String {
         }
     }
     "  ".to_string()
+}
+
+/// Rebuild a container from item strings, on one line if it was on one line and
+/// nothing in `items` needs a line of its own (a `//` comment does).
+pub(super) fn rebuild(container: &SyntaxNode, items: &[String]) -> String {
+    let needs_lines = |it: &String| it.contains(TRAILING_MARKER) || it.trim().starts_with("//");
+    if container.text().to_string().contains('\n') {
+        rebuild_multiline(container, items)
+    } else if items.iter().any(needs_lines) {
+        spread(container, items)
+    } else {
+        rebuild_inline(container, items)
+    }
 }
 
 /// Rebuild an INLINE container from item strings.

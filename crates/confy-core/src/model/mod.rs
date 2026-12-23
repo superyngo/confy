@@ -10,6 +10,7 @@ pub mod document;
 pub mod json;
 pub(crate) mod kind_label;
 pub mod node;
+pub(crate) mod slot;
 pub mod text_range;
 pub mod value;
 pub mod yaml;

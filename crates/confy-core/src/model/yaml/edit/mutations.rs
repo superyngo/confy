@@ -3,13 +3,15 @@
 //! audit remediation).
 
 use super::block::{
-    collect_items, commit_reparse, container_indent, delete, ensure_newline,
-    entry_has_opaque_value, find_container, fragment_indent, insert, item_index_of_node,
-    parse_map_entry_fragment, parses_as_live_entries, rebuild_and_splice, root_prefix_offset,
+    collect_items, commit_reparse, container_indent, delete_many, ensure_newline,
+    entry_has_opaque_value, find_container, fragment_indent, insert_all, item_index_of_node,
+    item_index_of_slot, parse_map_entry_fragment, parses_as_live_entries, rebuild_and_splice,
+    root_prefix_offset,
 };
 use super::resolve::{reindent, resolve, resolve_in};
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
-use crate::model::node::{NodeTree, Seg};
+use crate::model::node::{NodeKind, NodeTree, Seg};
+use crate::model::slot::Slot;
 use crate::model::yaml::project::{entry_key_name, walk, Target, YamlIndex};
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
@@ -301,118 +303,104 @@ pub(crate) fn insert_comment(
     ));
 
     let offset = root_prefix_offset(tree, &target.parent);
-    let idx = target.index.saturating_sub(offset).min(items.len());
+    let idx = item_index_of_slot(&container, target.index.saturating_sub(offset));
     items.insert(idx, reindented);
     rebuild_and_splice(tree, &container, &items)
 }
 
 pub(crate) fn move_nodes(
-    tree: &SyntaxNode,
+    syntax: &SyntaxNode,
     proj: &NodeTree,
     idx: &YamlIndex,
     sources: &[Vec<Seg>],
     target: &MutTarget,
     on_collision: OnCollision,
-) -> Result<(), MutateError> {
+) -> Result<String, MutateError> {
     if sources.is_empty() {
-        return Ok(());
+        return Ok(syntax.to_string());
     }
 
-    // ── 0. Opaque source-value guard ────────────────────────────────────────
-    // The `apply` dispatcher already rejects a source/target that *is* opaque;
-    // additionally reject a source whose VALUE is opaque (mirrors delete/replace).
-    for path in sources.iter() {
-        match resolve_in(idx, path) {
-            Some(Target::MapEntry(entry)) | Some(Target::Element(entry)) => {
-                if entry_has_opaque_value(&entry) {
-                    return Err(MutateError::Unsupported);
-                }
+    // Opaque sources are refused by `delete_many`.
+    let mut by_path = std::collections::HashMap::new();
+    for (p, t) in idx {
+        by_path.entry(p).or_insert(t);
+    }
+    let mut rows: Vec<(String, Option<String>)> = Vec::new();
+    let mut comments: Vec<String> = Vec::new();
+    for path in sources {
+        let t = *by_path.get(path).ok_or(MutateError::NotFound)?;
+        let frag = fragment_of(Some(t.clone()), path);
+        match t {
+            Target::Comment(_) => {
+                let text = ensure_newline(&frag);
+                comments.push(reindent(&text, fragment_indent(&text), 0));
             }
-            Some(Target::Opaque(_)) => return Err(MutateError::Unsupported),
-            _ => {}
+            // Some(`<arrayKey>_<index>`) only when this source is a bare element
+            // of a keyed array — exactly the source whose keyless fragment lands
+            // in a mapping and needs a key synthesized. Every other source shape
+            // (entry, header, nested/unkeyed array element) gets None and keeps
+            // the generic placeholder; keyed fragments ignore the suggestion.
+            _ => rows.push((frag, crate::model::node::array_element_suggested_key(path))),
         }
     }
 
-    // ── 1. Capture (path, fragment) pairs BEFORE any deletion ──────────────
-    // The source path rides along (same capture shape as the JSON backend) so
-    // the re-insert loop below can derive a `<arrayKey>_<index>` suggested key
-    // for a bare scalar pulled out of a keyed array.
-    let captured: Vec<(Vec<Seg>, String)> = sources
-        .iter()
-        .map(|path| {
-            let frag = fragment_of(resolve_in(idx, path), path);
-            if frag.is_empty() {
-                Err(MutateError::NotFound)
-            } else {
-                Ok((path.clone(), frag))
-            }
-        })
-        .collect::<Result<_, _>>()?;
-
-    // ── 2a. Pre-deletion shift: count same-container sources before target ───
-    // `target.index` is a *pre-deletion* ordinal in the parent's *full* child
-    // sequence (comments included — the space the TUI's `true_sibling_index`
-    // uses). Every source in that same container at a lower ordinal shifts the
-    // surviving slots up by one on deletion, so the insert index drops by that
-    // many. Covers keyed *and* positional sources (a keyed node moved down past a
-    // trailing comment was previously left unadjusted, overshooting the comment).
-    let shift = {
-        crate::model::node::NodeTree::node_at(proj, &target.parent)
-            .map(|parent| {
-                sources
-                    .iter()
-                    .filter(|s| {
-                        parent
-                            .children
-                            .iter()
-                            .position(|c| &c.path == *s)
-                            .is_some_and(|ord| ord < target.index)
-                    })
-                    .count()
-            })
-            .unwrap_or(0)
+    let reparse = |text: &str| {
+        crate::model::yaml::parse::parse(text)
+            .map(|green| SyntaxNode::new_root(green).clone_for_update())
+            .map_err(MutateError::Illegal)
     };
-
-    // ── 2. Delete sources back-to-front ─────────────────────────────────────
-    // Later/higher-index sources first so earlier sources' indices stay valid.
-    let mut delete_indices: Vec<usize> = (0..sources.len()).collect();
-    delete_indices.sort_by(|&a, &b| match (sources[a].last(), sources[b].last()) {
-        (Some(Seg::Index(ia)), Some(Seg::Index(ib))) => ib.cmp(ia),
-        _ => b.cmp(&a),
-    });
-    for i in delete_indices {
-        // Each delete splices the tree, so the shared pre-mutation index is
-        // stale — re-walk for a fresh one per deletion.
-        let (_, fresh) = walk(tree, "");
-        delete(tree, &fresh, &sources[i])?;
-    }
-
-    // ── 3. Effective insertion index ────────────────────────────────────────
-    let effective_index = target.index - shift.min(target.index);
-
-    // ── 4. Insert each captured fragment at the effective target ─────────────
-    for (i, (path, frag)) in captured.iter().enumerate() {
-        let insert_target = MutTarget {
+    // A block collection that loses every row stops being one, and there would be
+    // nothing left to insert into: a stand-in row at its end keeps it open.
+    let dest = NodeTree::node_at(proj, &target.parent).ok_or(MutateError::NotFound)?;
+    let mut rows_before = dest
+        .children
+        .iter()
+        .filter(|c| !matches!(c.kind, NodeKind::Comment(_)))
+        .peekable();
+    let is_block = find_container(syntax, &target.parent)
+        .is_ok_and(|c| matches!(c.kind(), SyntaxKind::MAPPING | SyntaxKind::SEQUENCE));
+    let emptied =
+        is_block && rows_before.peek().is_some() && rows_before.all(|c| sources.contains(&c.path));
+    let (slot, text) = if emptied {
+        let opened = reparse(&syntax.to_string())?;
+        let end = MutTarget {
             parent: target.parent.clone(),
-            index: effective_index + i,
+            index: dest.children.len(),
         };
-        // Some(`<arrayKey>_<index>`) only when this source is a bare element
-        // of a keyed array — exactly the source whose keyless fragment lands
-        // in a mapping and needs a key synthesized. Every other source shape
-        // (entry, header, nested/unkeyed array element) gets None and keeps
-        // the generic placeholder; keyed fragments ignore the suggestion.
-        let suggested_key = crate::model::node::array_element_suggested_key(path);
-        insert(
-            tree,
-            &insert_target,
-            frag,
-            suggested_key.as_deref(),
-            on_collision,
-        )?;
-    }
+        let row = (STAND_IN.to_string(), Some(STAND_IN.to_string()));
+        insert_all(&opened, &end, &[row], OnCollision::Cancel)?;
+        let slot = Slot::new(&walk(&opened, "").0.root, sources, target);
+        (slot, delete_many(&opened, sources)?)
+    } else {
+        let slot = Slot::new(&proj.root, sources, target);
+        (slot, delete_many(syntax, sources)?)
+    };
+    let tree = reparse(&text)?;
+    let at = slot
+        .and_then(|s| s.locate(&walk(&tree, "").0.root))
+        .ok_or(MutateError::NotFound)?;
 
-    Ok(())
+    insert_all(&tree, &at, &rows, on_collision)?;
+    // In one piece: beside another comment, a second insert would find the
+    // first one merged into it.
+    if !comments.is_empty() {
+        insert_comment(&tree, &at, &comments.concat())?;
+    }
+    if emptied {
+        let (proj, _) = walk(&tree, "");
+        let stand_in = NodeTree::node_at(&proj, &at.parent)
+            .and_then(|n| {
+                n.children
+                    .iter()
+                    .rfind(|c| c.value.as_deref() == Some(STAND_IN))
+            })
+            .ok_or(MutateError::NotFound)?;
+        return delete_many(&tree, std::slice::from_ref(&stand_in.path));
+    }
+    Ok(tree.to_string())
 }
+
+const STAND_IN: &str = "__confy_slot__";
 
 /// Collect the raw text of a merged standalone `#` comment block from its first
 /// COMMENT token: consecutive COMMENT tokens separated only by a single NEWLINE

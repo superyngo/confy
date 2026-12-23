@@ -3,8 +3,8 @@
 //! split out of `yaml/edit.rs` (Task 15, 2026-08-11 audit remediation).
 
 use super::flow::{
-    delete_flow_member, delete_flow_seq_element, flow_item_cuts, flow_seq_element_node,
-    insert_flow, replace_flow_entry, replace_flow_seq_element,
+    flow_item_cuts, flow_seq_element_node, insert_flow, replace_flow_entry,
+    replace_flow_seq_element,
 };
 use super::mutations::comment_block_bounds;
 use super::resolve::{reindent, resolve_in};
@@ -465,92 +465,10 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
     Ok(crate::model::cuts::apply(&full, cuts))
 }
 
-/// Delete a map entry, sequence element, or standalone comment block.
-/// Each MAP_ENTRY / SEQ_ENTRY node already includes its own NEWLINE token, so
-/// removing the node from its parent MAPPING / SEQUENCE is all we need.
-/// Comment tokens (COMMENT + NEWLINE) are free children of their container.
-pub(crate) fn delete(tree: &SyntaxNode, idx: &YamlIndex, path: &[Seg]) -> Result<(), MutateError> {
-    // The Root is not *missing*, it is undeletable — `NotFound` used to make
-    // the TUI say "delete error: path not found" on the `d` key over the root
-    // row. `Unsupported` is the honest variant (F8).
-    if path.is_empty() {
-        return Err(MutateError::Unsupported);
-    }
-    match resolve_in(idx, path).ok_or(MutateError::NotFound)? {
-        Target::MapEntry(entry) => {
-            // If the entry's value is an opaque node, block mutation.
-            if entry_has_opaque_value(&entry) {
-                return Err(MutateError::Unsupported);
-            }
-            // A flow-map member: rebuild the `{…}` without it (a plain node
-            // removal would leave a dangling `, ` separator).
-            if entry.kind() == SyntaxKind::FLOW_ENTRY {
-                return delete_flow_member(tree, &entry);
-            }
-            delete_node(&entry);
-            Ok(())
-        }
-        Target::Element(entry) => {
-            if entry_has_opaque_value(&entry) {
-                return Err(MutateError::Unsupported);
-            }
-            // A flow-seq element's target is the whole FLOW_SEQ; the element
-            // ordinal is the path's trailing index. Rebuild `[…]` without it so
-            // sibling elements survive (deleting the node would drop the seq).
-            if entry.kind() == SyntaxKind::FLOW_SEQ {
-                let ord = match path.last() {
-                    Some(Seg::Index(i)) => *i,
-                    _ => return Err(MutateError::NotFound),
-                };
-                return delete_flow_seq_element(tree, &entry, ord);
-            }
-            delete_node(&entry);
-            Ok(())
-        }
-        Target::Comment(tok) => delete_comment_block(tree, &tok),
-        Target::Opaque(node) => {
-            // Root-level opaque nodes: block.
-            let _ = node;
-            Err(MutateError::Unsupported)
-        }
-    }
-}
-
 /// Returns true if the entry (MAP_ENTRY or SEQ_ENTRY) contains an OPAQUE value child
 /// at any depth, indicating the entry is read-only.
 pub(crate) fn entry_has_opaque_value(entry: &SyntaxNode) -> bool {
     entry.descendants().any(|n| n.kind() == SyntaxKind::OPAQUE)
-}
-
-/// Remove a MAP_ENTRY or SEQ_ENTRY node from its parent.
-/// The node already contains its own trailing NEWLINE, so the splice is clean.
-pub(crate) fn delete_node(node: &SyntaxNode) {
-    let parent = node.parent().expect("node has parent");
-    let children: Vec<_> = parent.children_with_tokens().collect();
-    let node_idx = children
-        .iter()
-        .position(|c| match c {
-            rowan::NodeOrToken::Node(sn) => sn == node,
-            _ => false,
-        })
-        .expect("node is child of parent");
-    parent.splice_children(node_idx..node_idx + 1, vec![]);
-}
-
-/// Delete the **whole** standalone comment block beginning at `first` (a merged
-/// multi-line `#` block projects as ONE Comment node, so deleting it must remove
-/// every consecutive `#` line, not just the first). Uses `comment_block_bounds`
-/// (the same span `splice_comment_block` edits) and a whole-document reparse so a
-/// ROOT-level comment beside the top MAPPING/SEQUENCE is removed without dropping
-/// the body.
-pub(crate) fn delete_comment_block(
-    tree: &SyntaxNode,
-    first: &crate::model::yaml::syntax::SyntaxToken,
-) -> Result<(), MutateError> {
-    let (start, end, _) = comment_block_bounds(first);
-    let full = tree.to_string();
-    let new_doc = format!("{}{}", &full[..start], &full[end..]);
-    commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
 /// Find the MAPPING or SEQUENCE container that is the child collection for `parent_path`.
@@ -571,7 +489,7 @@ pub(crate) fn find_container(
     }
 
     let mut container = top;
-    for seg in parent_path {
+    for (depth, seg) in parent_path.iter().enumerate() {
         container = match seg {
             Seg::Key(k) => {
                 // A keyed member: a block MAP_ENTRY or a flow FLOW_ENTRY.
@@ -589,11 +507,19 @@ pub(crate) fn find_container(
                     flow_seq_element_node(&container, *i).ok_or(MutateError::NotFound)?
                 } else {
                     // Block seq: a positional SEQ_ENTRY, then its value collection.
-                    let entry = container
-                        .children()
-                        .filter(|n| n.kind() == SyntaxKind::SEQ_ENTRY)
-                        .nth(*i)
-                        .ok_or(MutateError::NotFound)?;
+                    // An index counts comment blocks too, at the root even those
+                    // ahead of the container.
+                    let ahead = match depth {
+                        0 => root_prefix_offset(tree, &[]),
+                        _ => 0,
+                    };
+                    let slots = slot_elements(&container);
+                    let entry = i
+                        .checked_sub(ahead)
+                        .and_then(|i| slots.get(item_index_of_slot(&container, i)))
+                        .and_then(|e| e.as_node())
+                        .ok_or(MutateError::NotFound)?
+                        .clone();
                     child_collection(&entry).ok_or(MutateError::NotFound)?
                 }
             }
@@ -726,6 +652,39 @@ pub(crate) fn item_index_of_node(container: &SyntaxNode, node: &SyntaxNode) -> O
         .position(|el| matches!(el, rowan::NodeOrToken::Node(n) if n == node))
 }
 
+/// The slot item at which projected row `slot` of the container starts (one past
+/// the last item when there is no such row): a block of `#` lines is one row but
+/// an item per line, and a read-only entry is a row but no item.
+pub(crate) fn item_index_of_slot(container: &SyntaxNode, slot: usize) -> usize {
+    let mut items = 0usize;
+    let mut starts = Vec::new();
+    // Newlines since the last comment line; `None` after anything else.
+    let mut since_comment: Option<u32> = None;
+    for el in container.children_with_tokens() {
+        match el.kind() {
+            SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY => {
+                starts.push(items);
+                items += 1;
+                since_comment = None;
+            }
+            SyntaxKind::OPAQUE => {
+                starts.push(items);
+                since_comment = None;
+            }
+            SyntaxKind::COMMENT => {
+                if since_comment.is_none_or(|n| n >= 2) {
+                    starts.push(items);
+                }
+                items += 1;
+                since_comment = Some(0);
+            }
+            SyntaxKind::NEWLINE => since_comment = since_comment.map(|n| n + 1),
+            _ => {}
+        }
+    }
+    starts.get(slot).copied().unwrap_or(items)
+}
+
 /// Detect the indentation depth of a container's entries (number of leading spaces).
 /// Returns 0 for root-level containers.
 pub(crate) fn container_indent(container: &SyntaxNode) -> usize {
@@ -752,7 +711,8 @@ pub(crate) fn container_indent(container: &SyntaxNode) -> usize {
 pub(crate) fn item_key_name(item: &str) -> Option<String> {
     // Strip leading indent, then find the key/value colon at quote-depth 0 so a
     // quoted key holding `: ` (`"a: b": v`) keys on the whole quoted span.
-    let t = item.trim_start();
+    // A block value's own colons are on later lines.
+    let t = item.trim_start().lines().next()?;
     let colon = key_colon(t)?;
     Some(t[..colon].trim_matches('\'').trim_matches('"').to_string())
 }
@@ -788,7 +748,15 @@ pub(crate) fn adapt_fragment(
     // An already-`- ` sequence-element fragment (e.g. captured from a moved seq
     // element). Into a SEQUENCE it is reindented and passed through as-is; into
     // a MAPPING its `- ` is stripped and the inner value re-adapted.
-    if frag.trim_start().starts_with("- ") {
+    if is_element(frag) {
+        // A `-` alone on its line has its value on the lines below: under a key
+        // that block goes one step in from the key.
+        if let Some(body) = frag.trim_start().strip_prefix("-\n").filter(|_| is_mapping) {
+            let key = suggested_key.unwrap_or("placeholder");
+            let body = reindent(&format!("{body}\n"), fragment_indent(body), dest_indent + 2);
+            let spaces = " ".repeat(dest_indent);
+            return Ok((format!("{spaces}{key}:\n{body}"), Some(key.to_string())));
+        }
         if is_mapping {
             // Strip exactly one `- ` level (a nested-seq element `- - x` keeps
             // its inner `- x`), then re-adapt as a mapping member. The
@@ -814,11 +782,10 @@ pub(crate) fn adapt_fragment(
         if is_mapping {
             Ok((reindented, key))
         } else {
-            // keyed fragment into SEQUENCE → `- key: value`
-            // The fragment at dest_indent becomes: "  key: value\n"
-            // We need to produce: "<dest_indent_spaces>- key: value\n"
-            // Strip the leading spaces from reindented then prefix with "- ".
-            let stripped = reindented.trim_start().to_string();
+            // keyed fragment into SEQUENCE → `- key: value`. The key now sits past
+            // the dash, so a block value under it goes that much further in.
+            let inner = reindent(&format!("{frag}\n"), fragment_indent(frag), dest_indent + 2);
+            let stripped = inner.trim_start();
             let spaces = " ".repeat(dest_indent);
             Ok((format!("{spaces}- {stripped}"), None))
         }
@@ -844,6 +811,13 @@ pub(crate) fn adapt_fragment(
             Ok((format!("{spaces}- {val}\n"), None))
         }
     }
+}
+
+/// Whether `fragment` is a sequence element with its dash: `- value`, or a `-`
+/// with its value on the lines below.
+fn is_element(fragment: &str) -> bool {
+    let t = fragment.trim_start();
+    t.starts_with("- ") || t.starts_with("-\n")
 }
 
 /// Detect the leading-indent count of a fragment (first non-blank line's indent).
@@ -893,7 +867,7 @@ fn insert_into_empty_document(
     fragment: &str,
     suggested_key: Option<&str>,
 ) -> Result<(), MutateError> {
-    let is_mapping = !fragment.trim_start().starts_with("- ");
+    let is_mapping = !is_element(fragment);
     let (new_item, _) = adapt_fragment(fragment, is_mapping, 0, suggested_key)?;
     let full_text = tree.to_string();
     let sep = if full_text.is_empty() || full_text.ends_with('\n') {
@@ -920,11 +894,31 @@ pub(crate) fn insert(
     suggested_key: Option<&str>,
     on_collision: OnCollision,
 ) -> Result<(), MutateError> {
+    let row = (fragment.to_string(), suggested_key.map(str::to_string));
+    insert_all(tree, target, &[row], on_collision)
+}
+
+/// [`insert`] for several `(fragment, suggested key)` rows, in order, as one splice.
+pub(crate) fn insert_all(
+    tree: &SyntaxNode,
+    target: &MutTarget,
+    rows: &[(String, Option<String>)],
+    on_collision: OnCollision,
+) -> Result<(), MutateError> {
+    let Some(((first, first_key), rest)) = rows.split_first() else {
+        return Ok(());
+    };
     // Find the container MAPPING or SEQUENCE.
     let container = match find_container(tree, &target.parent) {
         Ok(c) => c,
         Err(MutateError::NotFound) if target.parent.is_empty() => {
-            return insert_into_empty_document(tree, fragment, suggested_key);
+            insert_into_empty_document(tree, first, first_key.as_deref())?;
+            // The rest follow the first, whatever comments are around it.
+            let next = MutTarget {
+                parent: Vec::new(),
+                index: usize::MAX,
+            };
+            return insert_all(tree, &next, rest, on_collision);
         }
         Err(e) => return Err(e),
     };
@@ -933,34 +927,41 @@ pub(crate) fn insert(
         container.kind(),
         SyntaxKind::FLOW_MAP | SyntaxKind::FLOW_SEQ
     ) {
-        return insert_flow(
-            tree,
-            &container,
-            target,
-            fragment,
-            suggested_key,
-            on_collision,
-        );
+        for (i, (fragment, key)) in rows.iter().enumerate() {
+            let flow = find_container(tree, &target.parent)?;
+            let at = MutTarget {
+                parent: target.parent.clone(),
+                index: target.index + i,
+            };
+            insert_flow(tree, &flow, &at, fragment, key.as_deref(), on_collision)?;
+        }
+        return Ok(());
     }
     let is_mapping = container.kind() == SyntaxKind::MAPPING;
     let dest_indent = container_indent(&container);
 
     // Collect existing items.
     let mut items: Vec<String> = collect_items(&container);
+    let mut existing = if is_mapping {
+        existing_map_keys(&container)
+    } else {
+        Vec::new()
+    };
+    // Translate the projection index to container-local (drops leading ROOT-level
+    // comment blocks the projection lists but the container excludes).
+    let offset = root_prefix_offset(tree, &target.parent);
+    let mut at = item_index_of_slot(&container, target.index.saturating_sub(offset));
 
-    // Adapt the fragment to the destination.
-    let (new_item, new_key) = adapt_fragment(fragment, is_mapping, dest_indent, suggested_key)?;
+    for (fragment, suggested_key) in rows {
+        // Adapt the fragment to the destination.
+        let (mut item, new_key) =
+            adapt_fragment(fragment, is_mapping, dest_indent, suggested_key.as_deref())?;
 
-    // Collision check for mappings.
-    let mut final_item = new_item;
-    if is_mapping {
-        if let Some(key) = &new_key {
-            let existing = existing_map_keys(&container);
-            if existing.iter().any(|k| k == key) {
+        // Collision check for mappings.
+        if let Some(mut key) = new_key.filter(|_| is_mapping) {
+            if existing.contains(&key) {
                 match on_collision {
-                    OnCollision::Cancel => {
-                        return Err(MutateError::Collision(key.clone()));
-                    }
+                    OnCollision::Cancel => return Err(MutateError::Collision(key)),
                     OnCollision::Overwrite => {
                         // Remove the existing item with this key.
                         let ci = items
@@ -968,39 +969,28 @@ pub(crate) fn insert(
                             .position(|it| item_key_name(it).as_deref() == Some(key.as_str()));
                         if let Some(ci) = ci {
                             items.remove(ci);
+                            at -= usize::from(ci < at);
                         }
                     }
                     OnCollision::Rename => {
-                        let candidate = crate::model::node::next_available_key(key, |c| {
+                        key = crate::model::node::next_available_key(&key, |c| {
                             existing.iter().any(|k| k == c)
                         });
-                        // Rebuild item with renamed key. Derive the value
-                        // from the already-adapted item, not the raw
-                        // fragment: a moved seq element (`- 20`) has
-                        // already been normalized to `key: value` by
-                        // `adapt_fragment`, and splitting the raw `- 20`
-                        // on `: ` would leave the dash in the rebuilt
-                        // value.
-                        let spaces = " ".repeat(dest_indent);
-                        let adapted = final_item.trim_start();
-                        let val_part = adapted
-                            .split_once(": ")
-                            .map(|x| x.1)
-                            .unwrap_or(adapted)
-                            .trim_end_matches('\n');
-                        let renamed = format!("{spaces}{candidate}: {val_part}\n");
-                        final_item = renamed;
+                        // Rename in the adapted item, not the raw fragment (whose
+                        // `- ` is still there), and keep everything from the
+                        // key's own colon on: the value can span lines.
+                        let adapted = item.trim_start();
+                        let colon = key_colon(adapted.lines().next().unwrap_or(""))
+                            .ok_or_else(|| MutateError::Fragment("fragment has no key".into()))?;
+                        item = format!("{}{key}{}", " ".repeat(dest_indent), &adapted[colon..]);
                     }
                 }
             }
+            existing.push(key);
         }
+        items.insert(at, item);
+        at += 1;
     }
-
-    // Translate the projection index to container-local (drops leading ROOT-level
-    // comment blocks the projection lists but the container excludes), then clamp.
-    let offset = root_prefix_offset(tree, &target.parent);
-    let idx = target.index.saturating_sub(offset).min(items.len());
-    items.insert(idx, final_item);
 
     // Rebuild and splice.
     rebuild_and_splice(tree, &container, &items)

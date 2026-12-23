@@ -2,7 +2,7 @@
 //! (Task 15, 2026-08-11 audit remediation). Already a clearly delimited
 //! section per the original file's own `flow_*`/`*_flow_*` naming.
 
-use super::block::{commit_reparse, entry_key_text, item_key_name};
+use super::block::{commit_reparse, entry_key_text, is_keyed_line, item_key_name, key_colon};
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
@@ -213,12 +213,28 @@ pub(crate) fn rebuild_flow(
     commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
+/// Refuse a fragment that carries a `#` comment: on a flow collection's one line
+/// it would swallow everything after it.
+fn refuse_comment(fragment: &str) -> Result<(), MutateError> {
+    let text = format!("{}\n", fragment.trim());
+    let has_comment = crate::model::yaml::parse::parse(&text).is_ok_and(|green| {
+        SyntaxNode::new_root(green)
+            .descendants_with_tokens()
+            .any(|e| e.kind() == SyntaxKind::COMMENT)
+    });
+    if has_comment {
+        return Err(MutateError::Unsupported);
+    }
+    Ok(())
+}
+
 /// Replace a flow-map member (`FLOW_ENTRY`) with `fragment`, keeping it inline.
 pub(crate) fn replace_flow_entry(
     tree: &SyntaxNode,
     member: &SyntaxNode,
     fragment: &str,
 ) -> Result<(), MutateError> {
+    refuse_comment(fragment)?;
     let frag = fragment.trim();
     if frag.contains('\n') {
         return Err(MutateError::Unsupported);
@@ -266,36 +282,6 @@ pub(crate) fn flow_item_cuts(
     Ok(cuts)
 }
 
-/// Delete a flow-map member by rebuilding the `{…}` without it.
-pub(crate) fn delete_flow_member(
-    tree: &SyntaxNode,
-    member: &SyntaxNode,
-) -> Result<(), MutateError> {
-    let flow = member.parent().expect("flow member has a FLOW_MAP parent");
-    let members: Vec<String> = flow
-        .children()
-        .filter(|c| c.kind() == SyntaxKind::FLOW_ENTRY && c != member)
-        .map(|e| e.text().to_string())
-        .collect();
-    rebuild_flow(tree, &flow, &members)
-}
-
-/// Delete the `ord`-th element of a FLOW_SEQ by rebuilding `[…]` without it.
-/// (A flow-seq element shares the whole FLOW_SEQ as its resolver target — unlike a
-/// block SEQ_ENTRY — so a plain node removal would drop the entire sequence.)
-pub(crate) fn delete_flow_seq_element(
-    tree: &SyntaxNode,
-    flow: &SyntaxNode,
-    ord: usize,
-) -> Result<(), MutateError> {
-    let mut members = flow_seq_element_texts(flow);
-    if ord >= members.len() {
-        return Err(MutateError::NotFound);
-    }
-    members.remove(ord);
-    rebuild_flow(tree, flow, &members)
-}
-
 /// Replace the `ord`-th element of a FLOW_SEQ with `fragment` (a bare value),
 /// keeping the `[…]` inline.
 pub(crate) fn replace_flow_seq_element(
@@ -304,6 +290,7 @@ pub(crate) fn replace_flow_seq_element(
     ord: usize,
     fragment: &str,
 ) -> Result<(), MutateError> {
+    refuse_comment(fragment)?;
     // The inline editor may hand back a `- value` element fragment; strip the dash.
     let frag = fragment.trim();
     let frag = frag.strip_prefix("- ").unwrap_or(frag).trim();
@@ -334,11 +321,13 @@ pub(crate) fn insert_flow(
     suggested_key: Option<&str>,
     on_collision: OnCollision,
 ) -> Result<(), MutateError> {
+    refuse_comment(fragment)?;
     let frag = fragment.trim();
     if flow.kind() == SyntaxKind::FLOW_MAP {
         // Build a single-line `key: value` member; a bare value gets a
-        // suggested-or-placeholder key.
-        let member = if frag.contains(": ") || frag.ends_with(':') {
+        // suggested-or-placeholder key. A sequence element leaves its dash behind.
+        let frag = frag.strip_prefix("- ").unwrap_or(frag).trim_start();
+        let member = if is_keyed_line(frag) {
             frag.to_string()
         } else {
             format!("{}: {frag}", suggested_key.unwrap_or("placeholder"))
@@ -363,15 +352,11 @@ pub(crate) fn insert_flow(
                         }
                     }
                     OnCollision::Rename => {
-                        let val = final_member
-                            .split_once(": ")
-                            .map(|x| x.1)
-                            .unwrap_or("")
-                            .to_string();
+                        let colon = key_colon(&final_member).unwrap_or(final_member.len());
                         let candidate = crate::model::node::next_available_key(key, |c| {
                             existing.iter().any(|k| k == c)
                         });
-                        final_member = format!("{candidate}: {val}");
+                        final_member = format!("{candidate}{}", &final_member[colon..]);
                     }
                 }
             }
@@ -385,6 +370,12 @@ pub(crate) fn insert_flow(
         if elem.contains('\n') {
             return Err(MutateError::Unsupported);
         }
+        // A keyed row keeps its key in a one-key map, as in the other formats.
+        let elem = if is_keyed_line(&elem) {
+            format!("{{{elem}}}")
+        } else {
+            elem
+        };
         let mut elems = flow_seq_element_texts(flow);
         let idx = target.index.min(elems.len());
         elems.insert(idx, elem);

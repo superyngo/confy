@@ -58,21 +58,6 @@ pub(super) fn replace_node(old: &SyntaxNode, new: SyntaxNode) {
     parent.splice_children(idx..idx + 1, vec![new.into()]);
 }
 
-pub(super) fn delete(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError> {
-    // The Root is not *missing*, it is undeletable — `NotFound` used to make
-    // the TUI say "delete error: path not found" on the `d` key over the root
-    // row. `Unsupported` is the honest variant (F8).
-    if path.is_empty() {
-        return Err(MutateError::Unsupported);
-    }
-    match resolve(tree, path).ok_or(MutateError::NotFound)? {
-        Target::Member(m) => delete_item(&m),
-        Target::Element(v) => delete_item(&v),
-        Target::Comment(tok) | Target::Block(tok) => delete_comment_tokens(&tok),
-    }
-    Ok(())
-}
-
 type Element = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
 
 /// The document text without the nodes at `paths`, all of them addressed in
@@ -138,25 +123,6 @@ pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
         }
     }
     Ok(crate::model::cuts::apply(&syntax.to_string(), cuts))
-}
-
-/// Delete a MEMBER or VALUE (array element) node from its parent, removing the
-/// associated comma and leading indent+newline so the result is well-formed.
-pub(super) fn delete_item(node: &SyntaxNode) {
-    let parent = node.parent().expect("node has parent");
-    let children: Vec<_> = parent.children_with_tokens().collect();
-
-    // Find `node`'s index in children_with_tokens (by identity).
-    let node_idx = children
-        .iter()
-        .position(|c| match c {
-            rowan::NodeOrToken::Node(sn) => sn == node,
-            _ => false,
-        })
-        .expect("node is child of parent");
-
-    let (start, end) = item_span(&children, node_idx);
-    parent.splice_children(start..end, vec![]);
 }
 
 /// The child range a member or array element at `node_idx` occupies: the node, its
@@ -252,25 +218,6 @@ fn past_trailing_comment(children: &[Element], end: usize) -> usize {
         Some(i) => end + i + 1,
         None => end,
     }
-}
-
-/// Delete a standalone comment block (LINE_COMMENT or BLOCK_COMMENT token).
-/// Removes the token(s) plus their line's leading WHITESPACE and trailing NEWLINE.
-pub(super) fn delete_comment_tokens(first_tok: &SyntaxToken) {
-    let parent = first_tok.parent().expect("parent");
-    let children: Vec<_> = parent.children_with_tokens().collect();
-
-    // Find the first token's index.
-    let tok_idx = children
-        .iter()
-        .position(|c| match c {
-            rowan::NodeOrToken::Token(t) => t == first_tok,
-            _ => false,
-        })
-        .expect("token is child of parent");
-
-    let (start, end) = comment_span(&children, tok_idx);
-    parent.splice_children(start..end, vec![]);
 }
 
 /// The child range of the comment block starting at `tok_idx`.

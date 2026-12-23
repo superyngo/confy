@@ -153,7 +153,8 @@ pub(super) fn member_key_of_text(text: &str) -> Option<String> {
 ///   to `"placeholder"` when no suggestion — e.g. the moved source wasn't a
 ///   keyed array's element); for arrays: use as-is
 ///
-/// Returns `(item_text, Option<key_name>)`.
+/// Returns `(item_text, Option<key_name>)`. The fragment's own trailing `//`
+/// comment rides at the end of `item_text` after `TRAILING_MARKER`.
 pub(super) fn adapt_fragment(
     fragment: &str,
     is_object: bool,
@@ -167,17 +168,25 @@ pub(super) fn adapt_fragment(
             .map(|k| key_name_of(&k))
             .unwrap_or_default();
         let text = member.text().to_string().trim().to_string();
+        let trailing = marked(fragment_member_trailing_comment(fragment));
         if is_object {
-            Ok((text, Some(key)))
+            Ok((text + &trailing, Some(key)))
         } else {
             // keyed fragment into ARRAY → wrap as single-member object element `{ "k": v }`
-            Ok((format!("{{ {text} }}"), None))
+            Ok((format!("{{ {text} }}{trailing}"), None))
         }
     } else {
         // Bare value fragment.
         // Validate it parses as a value.
         parse_value_fragment(fragment)?;
-        let val = fragment.trim().to_string();
+        let trailing = fragment_element_trailing_comment(fragment);
+        let val = fragment.trim();
+        let val = trailing
+            .as_deref()
+            .and_then(|c| val.strip_suffix(c))
+            .unwrap_or(val)
+            .trim_end();
+        let val = format!("{val}{}", marked(trailing));
         if is_object {
             // Synthesize the caller's suggested key (`<arrayKey>_<index>` for a
             // moved array element) or the generic placeholder.
@@ -189,10 +198,25 @@ pub(super) fn adapt_fragment(
     }
 }
 
+fn marked(trailing: Option<String>) -> String {
+    trailing.map_or(String::new(), |c| format!("{TRAILING_MARKER}{c}"))
+}
+
 /// Extract the bare value part from a keyed fragment `"k": <value>`, or return None.
 pub(super) fn bare_value_of_fragment(fragment: &str) -> Option<&str> {
-    // Find the colon and return everything after it (trimmed).
-    let colon = fragment.find(':')?;
+    // Find the colon past the quoted key and return everything after it (trimmed).
+    let mut quotes = 0;
+    let mut escaped = false;
+    let colon = fragment.find(|c| {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => quotes += 1,
+            ':' if quotes % 2 == 0 => return true,
+            _ => {}
+        }
+        false
+    })?;
     let after = fragment[colon + 1..].trim();
     Some(after)
 }

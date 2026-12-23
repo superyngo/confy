@@ -12,7 +12,7 @@ use super::joinable_entry;
 use super::rename::{is_key_seg, key_seg_token};
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
-    delete, path_key_display, section_text, table_fragment, table_member_spans,
+    delete_many, insert_comment, path_key_display, section_text, table_fragment, table_member_spans,
 };
 use super::tree_nav::{
     extend_over_newline, fragment_key_segs, inline_raw_member_index, node_at, resolve_insert_at,
@@ -20,6 +20,7 @@ use super::tree_nav::{
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::{MutateError, OnCollision, Target as InsTarget};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, Seg};
+use crate::model::slot::Slot;
 use std::collections::HashSet;
 use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxKind, SyntaxNode};
@@ -195,7 +196,14 @@ fn insert_with(
         } else {
             wrap_keyed_as_inline_element(&frag_text)?
         };
-        return array_insert(&idx, &target.parent, target.index, &element);
+        // `target.index` counts comment rows; the array's elements do not.
+        let element_index = parent
+            .children
+            .iter()
+            .take(target.index)
+            .filter(|c| !matches!(c.kind, NodeKind::Comment(_)))
+            .count();
+        return array_insert(&idx, &target.parent, element_index, &element);
     }
 
     if matches!(parent.kind, NodeKind::ArrayOfTables) {
@@ -555,7 +563,9 @@ pub(crate) fn unpack_inline_table(value_text: &str) -> Option<Vec<String>> {
     let it = parse
         .into_syntax()
         .descendants()
-        .find(|n| n.kind() == SyntaxKind::INLINE_TABLE)?;
+        .find(|n| n.kind() == SyntaxKind::VALUE)
+        .and_then(|v| struct_node(&v))
+        .filter(|n| n.kind() == SyntaxKind::INLINE_TABLE)?;
     let entries: Vec<String> = it
         .children()
         .filter(|c| c.kind() == SyntaxKind::ENTRY)
@@ -649,22 +659,60 @@ pub(crate) fn array_insert(
         .collect();
 
     let lead = array_element_lead(&arr);
+    let has_comment = |tail: &[taplo::syntax::SyntaxElement]| {
+        tail.iter().any(|e| e.kind() == SyntaxKind::COMMENT)
+    };
+    let own_line = trivia_tokens("\n");
+    // The element's own `#` comment goes after its comma, and needs the rest of
+    // the line, which a one-line array does not have.
+    let mut new_tail = detach_value_tail(&NodeOrToken::Node(new_val.clone()));
+    if !has_comment(&new_tail) {
+        new_tail.clear();
+    } else if !arr.to_string().contains('\n') {
+        return Err(MutateError::Unsupported);
+    }
     if index < value_pos.len() {
         // Land before the existing element, *after* its own lead trivia: the new
         // value then reuses that indent and hands its own separator to the old one.
         let at = value_pos[index];
+        let lead = match lead.contains('\n') || new_tail.is_empty() {
+            true => lead,
+            false => "\n  ".to_string(),
+        };
         let mut ins = vec![NodeOrToken::Node(new_val)];
         ins.extend(array_sep_with(&lead));
+        ins.splice(2..2, new_tail);
         arr.splice_children(at..at, ins);
     } else if let Some(&last) = value_pos.last() {
-        // taplo bakes the padding between the last element and the `]` *into* that
-        // element's VALUE node (`[ 1 ]` → VALUE "1 "), so appending after the VALUE
-        // put the separator behind that space (`[ 1 , 9]`). Move the padding out and
-        // re-emit it after the new element, where it belongs (`[ 1, 9 ]`).
-        let pad = detach_value_trailing_pad(&els[last]);
-        let mut ins = array_sep_with(&lead);
+        // taplo bakes what follows the last element up to the end of its line *into*
+        // that element's VALUE node (`[ 1 ]` → VALUE "1 "), so appending after the
+        // VALUE put the separator behind that space (`[ 1 , 9]`), or inside the
+        // comment. Move it out: a comment stays with its element, after the comma;
+        // padding goes after the new element, where it belongs (`[ 1, 9 ]`).
+        let tail = detach_value_tail(&els[last]);
+        let (mut ins, pad) = if has_comment(&tail) {
+            let lead = match lead.contains('\n') {
+                true => lead,
+                false => "\n  ".to_string(),
+            };
+            let mut sep = array_sep_with(&lead);
+            sep.splice(1..1, tail);
+            (sep, vec![])
+        } else {
+            (array_sep_with(&lead), tail)
+        };
         ins.push(NodeOrToken::Node(new_val));
-        ins.extend(pad);
+        if new_tail.is_empty() {
+            ins.extend(pad);
+        } else {
+            ins.extend(new_tail);
+            if els
+                .get(last + 1)
+                .is_none_or(|e| e.kind() != SyntaxKind::NEWLINE)
+            {
+                ins.extend(own_line);
+            }
+        }
         arr.splice_children(last + 1..last + 1, ins);
     } else {
         // No elements — insert before the closing bracket. A truly empty `[]`/`[ ]`
@@ -683,6 +731,10 @@ pub(crate) fn array_insert(
             vec![]
         };
         ins.push(NodeOrToken::Node(new_val));
+        if !new_tail.is_empty() {
+            ins.extend(new_tail);
+            ins.extend(own_line);
+        }
         arr.splice_children(be..be, ins);
     }
     Ok(())
@@ -775,20 +827,17 @@ fn array_element_lead(arr: &SyntaxNode) -> String {
     " ".to_string()
 }
 
-/// Detach and return the run of `WHITESPACE` tokens taplo baked onto the **end** of
-/// a `VALUE` node (the padding an author wrote between the last element and the
-/// `]`). Empty for every value that has none, so the caller can always re-emit it
-/// unconditionally after the element it now follows.
-fn detach_value_trailing_pad(
-    el: &taplo::syntax::SyntaxElement,
-) -> Vec<taplo::syntax::SyntaxElement> {
+/// Detach and return what taplo baked onto the **end** of a `VALUE` node: the
+/// padding between the last element and the `]`, or that element's `#` comment and
+/// the space before it. Empty for every value that has none.
+fn detach_value_tail(el: &taplo::syntax::SyntaxElement) -> Vec<taplo::syntax::SyntaxElement> {
     let NodeOrToken::Node(value) = el else {
         return vec![];
     };
     let kids: Vec<taplo::syntax::SyntaxElement> = value.children_with_tokens().collect();
     let keep = kids
         .iter()
-        .rposition(|c| !matches!(c, NodeOrToken::Token(t) if t.kind() == SyntaxKind::WHITESPACE))
+        .rposition(|c| !matches!(c, NodeOrToken::Token(t) if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)))
         .map_or(0, |i| i + 1);
     let pad = kids[keep..].to_vec();
     for p in &pad {
@@ -828,7 +877,7 @@ fn array_sep_with(lead: &str) -> Vec<taplo::syntax::SyntaxElement> {
 
 /// The trivia tokens spelling `text`, lexed by taplo (a newline+indent is two
 /// tokens, not one) and detached, ready to splice in front of a value.
-fn trivia_tokens(text: &str) -> Vec<taplo::syntax::SyntaxElement> {
+pub(crate) fn trivia_tokens(text: &str) -> Vec<taplo::syntax::SyntaxElement> {
     if text.is_empty() {
         return vec![];
     }
@@ -1008,21 +1057,21 @@ pub(crate) fn quote_key_seg(s: &str) -> String {
     }
 }
 
-/// Move `sources` to `target`, atomically (the caller commits the clone only on
-/// success). Comments are independent CST nodes, so a move repositions only the
-/// named nodes — adjacent comments stay put with no special handling. Entry,
+/// Move `sources` to `target`, returning the new document text. A source comment
+/// moves as a comment; the comments beside the other sources stay put. Entry,
 /// `[table]` and **array-element** sources are supported. An AoT-entry source
 /// (`Target::AotEntry`) splits into dotted member fragments for a
 /// table/root/plain-array destination; into another `[A/T]` group it moves
 /// atomically (nested sections preserved) — a nested `[[…]]` sub-group has
 /// neither form (`Unsupported`, ADR 0004 §3).
 pub(crate) fn move_nodes(
-    tree: &SyntaxNode,
+    syntax: &SyntaxNode,
     sources: &[Vec<Seg>],
     target: &InsTarget,
     on_collision: OnCollision,
-) -> Result<(), MutateError> {
-    let (proj, idx) = walk(tree, "");
+) -> Result<String, MutateError> {
+    let (proj, idx) = walk(syntax, "");
+    let slot = Slot::new(&proj.root, sources, target).ok_or(MutateError::NotFound)?;
 
     // Destination kind, computed up front (before the capture loop) since
     // `Target::AotEntry` sources need to know it to decide between flattening
@@ -1047,10 +1096,14 @@ pub(crate) fn move_nodes(
     // `has_header -> Illegal` gate (correct for a *bare* section paste, wrong
     // here: this is an entry's *own* body, whose sub-section headers belong
     // inside the destination group). Stays valid across the `dest_packs`-join
-    // below: a composite always contains a header, so it always fails
-    // `joinable_entry` and is never touched by that join.
+    // below, which is skipped when there is a composite.
     let mut aot_composite_idxs: HashSet<usize> = HashSet::new();
+    let mut comments: Vec<String> = Vec::new();
     for p in sources {
+        if let Some(NodeKind::Comment(text)) = node_at(&proj.root, p).map(|n| &n.kind) {
+            comments.push(text.clone());
+            continue;
+        }
         // A table — `[T/D]`, `[T/S]` (scattered or not), implicit, or mixed — is an
         // open set of member spans: capture them all, scope-relative (entry keys
         // drop the headerless-ancestor prefix, headers drop the ancestor path), so
@@ -1064,7 +1117,7 @@ pub(crate) fn move_nodes(
         {
             let spans = table_member_spans(&idx, p);
             if spans.iter().any(|s| matches!(s, MemberSpan::Section(_))) {
-                if let Some(text) = table_fragment(tree, &idx, &proj.root, p, true) {
+                if let Some(text) = table_fragment(syntax, &idx, &proj.root, p, true) {
                     frags.push((text, None));
                     continue;
                 }
@@ -1102,7 +1155,7 @@ pub(crate) fn move_nodes(
                 let strip = dotted_ancestor_prefix_len(&idx, &proj.root, p);
                 frags.push((strip_key_prefix(&n, strip), None));
             }
-            Target::Header(h) => frags.push((section_text(tree, p, h.index(), false), None)),
+            Target::Header(h) => frags.push((section_text(syntax, p, h.index(), false), None)),
             // Moving an array element out: into another array it stays a bare element;
             // into a table/root an inline table `{ k = v, … }` **unpacks** into its
             // member entries (keys preserved, one node each — the per-leaf collision
@@ -1135,10 +1188,10 @@ pub(crate) fn move_nodes(
             Target::AotEntry(h) => {
                 if dest_is_aot {
                     aot_composite_idxs.insert(frags.len());
-                    frags.push((aot_entry_section_body(tree, &h)?, None));
+                    frags.push((aot_entry_section_body(syntax, &h)?, None));
                 } else {
                     frags.extend(
-                        aot_entry_member_fragments(tree, &h)?
+                        aot_entry_member_fragments(syntax, &h)?
                             .into_iter()
                             .map(|f| (f, None)),
                     );
@@ -1151,10 +1204,12 @@ pub(crate) fn move_nodes(
     // Destination `[A/T]` group or plain array: several moved nodes pack into ONE
     // new `[[…]]` entry / `{ … }` element, so join the fragments when every one is
     // a header-less keyed entry (bare values / sections keep the per-fragment path
-    // and its own handling). A composite AoT-entry body (above) always contains a
-    // header, so it always fails `joinable_entry` and is never swept into this join
-    // — it keeps its own slot, indices in `aot_composite_idxs` stay valid.
-    let frags = if dest_packs && frags.len() > 1 && frags.iter().all(|f| joinable_entry(&f.0)) {
+    // and its own handling). Whole `[[…]]` entries stay entries of their own.
+    let frags = if dest_packs
+        && aot_composite_idxs.is_empty()
+        && frags.len() > 1
+        && frags.iter().all(|f| joinable_entry(&f.0))
+    {
         // Packing only fires for array/AoT destinations, where no key is
         // synthesized at all — the joined fragment carries no suggested key.
         vec![(
@@ -1168,82 +1223,37 @@ pub(crate) fn move_nodes(
         frags
     };
 
-    // Resolve a stable anchor — the first child at/after the target index that is
-    // not itself a source *and not a comment* (a comment's positional path is not
-    // stable across the source removals, so it can't be relocated by path) — to
-    // insert before; its keyed path is stable. `None` means append.
-    //
-    // Because the anchor skips comment slots, comments sitting between
-    // `target.index` and the anchor would otherwise be jumped over (the insert
-    // landing *after* a trailing comment instead of at the requested slot). Count
-    // those non-source comment slots as `gap` and subtract it from the relocated
-    // anchor position so the insert lands at the intended ordinal.
-    let parent = node_at(&proj.root, &target.parent).ok_or(MutateError::NotFound)?;
-    let anchor_orig = parent
-        .children
+    let tree = taplo::parser::parse(&delete_many(syntax, sources)?)
+        .into_syntax()
+        .clone_for_update();
+    let walked = walk(&tree, "").0;
+    let start = slot.locate(&walked.root).ok_or(MutateError::NotFound)?;
+    let dest = node_at(&walked.root, &start.parent).ok_or(MutateError::NotFound)?;
+    let is_element = |c: &Node| !matches!(c.kind, NodeKind::Comment(_));
+    let elements_before = dest.children[..start.index]
         .iter()
-        .enumerate()
-        .skip(target.index)
-        .find(|(_, c)| {
-            !matches!(c.kind, crate::model::node::NodeKind::Comment(_))
-                && !sources.contains(&c.path)
-        });
-    let anchor_path: Option<Vec<Seg>> = anchor_orig.map(|(_, c)| c.path.clone());
-    let anchor_end = anchor_orig.map_or(parent.children.len(), |(i, _)| i);
-    let gap = parent.children[target.index.min(parent.children.len())..anchor_end]
-        .iter()
-        .filter(|c| !sources.contains(&c.path))
+        .filter(|c| is_element(c))
         .count();
+    let rows_after = dest.children.len() - start.index;
 
-    // Release the capture-phase projection and index *before* any mutation.
-    // This is a performance requirement, not tidiness: rowan's
-    // `clone_for_update` trees track live `SyntaxNode`/`SyntaxElement` handles
-    // per parent, and a child lookup scans that live set — so holding a
-    // whole-document `CstIndex` alive makes every *subsequent* traversal
-    // quadratic. Measured at 7k nodes: an isolated `walk` is 5.6 ms, but the
-    // same `walk` with this index still alive is 60-97 ms (11-17x). `delete`
-    // and `insert_with` below each walk internally, so overlapping this index
-    // with them was the actual cost behind the "quadratic Move" finding — not
-    // the number of walks. Everything the phases below need is already owned
-    // (`frags`, `aot_composite_idxs`, `anchor_path`, `anchor_end`, `gap`).
-    drop(idx);
-    drop(proj);
-
-    // Delete sources (longest path first keeps shallower paths valid; among
-    // same-length array-index siblings, highest index first — otherwise
-    // deleting a lower index shifts the not-yet-deleted higher indices out
-    // from under their still-stale paths, e.g. `NotFound` once the array's
-    // last element is part of the selection — mirrors the same fix already
-    // in the JSON/YAML `move_nodes`).
-    let mut ordered: Vec<&Vec<Seg>> = sources.iter().collect();
-    ordered.sort_by(|a, b| {
-        if a.len() == b.len() {
-            match (a.last(), b.last()) {
-                (Some(Seg::Index(ia)), Some(Seg::Index(ib))) => ib.cmp(ia),
-                _ => std::cmp::Ordering::Equal,
-            }
-        } else {
-            b.len().cmp(&a.len())
-        }
-    });
-    for p in ordered {
-        delete(tree, p)?;
-    }
-
-    // Re-insert before the anchor's current position (or append), in order.
     for (i, (frag, frag_key)) in frags.into_iter().enumerate() {
-        let (proj2, idx2) = walk(tree, "");
-        let parent2 = node_at(&proj2.root, &target.parent).ok_or(MutateError::NotFound)?;
-        let index = {
-            let base = match &anchor_path {
-                Some(ap) => parent2
-                    .children
-                    .iter()
-                    .position(|c| &c.path == ap)
-                    .unwrap_or(parent2.children.len()),
-                None => parent2.children.len(),
-            };
-            base - gap.min(base)
+        let (proj2, idx2) = walk(&tree, "");
+        let parent = start.parent.clone();
+        let rows = &node_at(&proj2.root, &parent)
+            .ok_or(MutateError::NotFound)?
+            .children;
+        // In order, wherever the ones before it ended up. An array places an
+        // element by the elements ahead of it. Elsewhere the slot is counted from
+        // the end: dotted members can merge into one projected row, so counting up
+        // from the start would drift.
+        let index = if matches!(dest.kind, NodeKind::Array) {
+            rows.iter()
+                .enumerate()
+                .filter(|(_, c)| is_element(c))
+                .nth(elements_before + i)
+                .map_or(rows.len(), |(at, _)| at)
+        } else {
+            rows.len().saturating_sub(rows_after)
         };
         if aot_composite_idxs.contains(&i) {
             let parsed = taplo::parser::parse(&frag);
@@ -1256,8 +1266,7 @@ pub(crate) fn move_nodes(
             // absolute, so splicing them verbatim after the new `[[…]]` header
             // would strand each sub-section at the top level instead of nesting
             // it inside the moved entry.
-            let prefix: Vec<String> = target
-                .parent
+            let prefix: Vec<String> = parent
                 .iter()
                 .filter_map(|s| match s {
                     Seg::Key(k) => Some(k.clone()),
@@ -1266,28 +1275,30 @@ pub(crate) fn move_nodes(
                 .collect();
             prefix_section_headers(&node, &prefix)?;
             aot_group_insert(
-                tree,
+                &tree,
                 &idx2,
-                parent2,
-                &target.parent,
+                node_at(&proj2.root, &parent).ok_or(MutateError::NotFound)?,
+                &parent,
                 index,
                 &node,
                 on_collision,
             )?;
         } else {
             insert_with(
-                tree,
+                &tree,
                 &proj2,
                 idx2,
-                &InsTarget {
-                    parent: target.parent.clone(),
-                    index,
-                },
+                &InsTarget { parent, index },
                 &frag,
                 on_collision,
                 frag_key.as_deref(),
             )?;
         }
     }
-    Ok(())
+    // In one piece: beside another comment, a second insert would find the
+    // first one merged into it.
+    if !comments.is_empty() {
+        insert_comment(&tree, &start, &comments.join("\n"))?;
+    }
+    Ok(tree.to_string())
 }

@@ -241,12 +241,7 @@ pub(super) fn insert_comment(
     let idx = target.index.min(items.len());
     items.insert(idx, text.to_string());
 
-    let is_multiline = container.text().to_string().contains('\n');
-    let new_text = if is_multiline {
-        rebuild_multiline(&container, &items)
-    } else {
-        rebuild_inline(&container, &items)
-    };
+    let new_text = rebuild(&container, &items);
     let new_container = parse_container_text(&new_text, container.kind() == SyntaxKind::OBJECT)?;
     replace_node(&container, new_container);
     Ok(())

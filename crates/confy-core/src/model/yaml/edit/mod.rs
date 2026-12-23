@@ -141,7 +141,16 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
             sources,
             target,
             on_collision,
-        } => move_nodes(&tree, &proj, &idx, &sources, &target, on_collision)?,
+        } => {
+            return validate_semantics(move_nodes(
+                &tree,
+                &proj,
+                &idx,
+                &sources,
+                &target,
+                on_collision,
+            )?);
+        }
         Mutation::ConvertKind { path, target } => convert_kind(&tree, &idx, &path, target)?,
         Mutation::SetTrailingComment { path, comment } => {
             set_trailing_comment(&tree, &idx, &path, comment.as_deref())?

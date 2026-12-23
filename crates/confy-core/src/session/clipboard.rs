@@ -303,13 +303,17 @@ impl Session {
             }
         }
         let mut text = self.doc.as_ref().map(|d| d.serialize()).unwrap_or_default();
-        // ---- NODE PHASE ----
+        // ---- CUT: rows and comments in one edit ----
         if is_cut {
-            let node_sources: Vec<Path> = node_entries.iter().map(|(_, s)| s.clone()).collect();
-            if !node_sources.is_empty() {
+            let moved: Vec<Path> = node_entries
+                .iter()
+                .chain(&comment_entries)
+                .map(|(_, s)| s.clone())
+                .collect();
+            if !moved.is_empty() {
                 let doc = self.doc.as_mut().unwrap();
                 match doc.apply(Mutation::Move {
-                    sources: node_sources,
+                    sources: moved,
                     target: target.clone(),
                     on_collision,
                 }) {
@@ -331,6 +335,7 @@ impl Session {
                 }
             }
         } else {
+            // ---- COPY: rows, then comments ----
             let dest_packs = self
                 .tree
                 .node_at(&target.parent)
@@ -399,41 +404,13 @@ impl Session {
                 }
             }
         }
-        // ---- COMMENT PHASE ----
-        let orig_ord = |p: &Path| -> Option<usize> {
-            self.tree
-                .node_at(&target.parent)
-                .and_then(|par| par.children.iter().position(|c| &c.path == p))
-        };
-        let node_shift = if is_cut {
-            node_entries
-                .iter()
-                .filter(|(_, s)| orig_ord(s).is_some_and(|o| o < target.index))
-                .count()
-        } else {
-            0
-        };
-        let comment_ords: Vec<Option<usize>> =
-            comment_entries.iter().map(|(_, s)| orig_ord(s)).collect();
-        let n_comments = comment_entries.len();
-        for rev in 0..n_comments {
-            let oi = n_comments - 1 - rev;
-            let (frag, src) = &comment_entries[oi];
-            let comment_shift = if is_cut {
-                comment_ords[oi..]
-                    .iter()
-                    .filter(|o| o.is_some_and(|o| o < target.index))
-                    .count()
-            } else {
-                0
-            };
-            let ctarget = Target {
-                parent: target.parent.clone(),
-                index: target.index.saturating_sub(node_shift + comment_shift),
-            };
-            if is_cut {
+        if !is_cut {
+            for (oi, (frag, _)) in comment_entries.iter().enumerate().rev() {
                 let doc = self.doc.as_mut().unwrap();
-                match doc.apply(Mutation::Delete { path: src.clone() }) {
+                match doc.apply(Mutation::InsertComment {
+                    target: target.clone(),
+                    text: frag.clone(),
+                }) {
                     Ok(t) => text = t,
                     Err(e) => {
                         self.on_mutation_success(None, text);
@@ -447,25 +424,26 @@ impl Session {
                     }
                 }
             }
-            let doc = self.doc.as_mut().unwrap();
-            match doc.apply(Mutation::InsertComment {
-                target: ctarget.clone(),
-                text: frag.clone(),
-            }) {
-                Ok(t) => text = t,
-                Err(e) => {
-                    let end = if is_cut { oi } else { oi + 1 };
-                    self.on_mutation_success(None, text);
-                    self.clipboard = Some(rebuild(is_cut, &[], &comment_entries[..end]));
-                    self.set_notice(Notice::core(
-                        self.lang,
-                        "core.paste.error",
-                        &[&e.to_string()],
-                    ));
-                    return;
-                }
-            }
         }
+        // Sources that sat above the slot in the same container: the pasted rows
+        // land that much further up.
+        let above = |p: &Path| {
+            self.tree.node_at(&target.parent).is_some_and(|par| {
+                par.children
+                    .iter()
+                    .position(|c| &c.path == p)
+                    .is_some_and(|o| o < target.index)
+            })
+        };
+        let shift = if is_cut {
+            node_entries
+                .iter()
+                .chain(&comment_entries)
+                .filter(|(_, s)| above(s))
+                .count()
+        } else {
+            0
+        };
         self.on_mutation_success(None, text);
         // Drop the source selection and clear any leftover selection, then move
         // the cursor onto the first freshly-pasted/moved node so it's clearly
@@ -482,16 +460,6 @@ impl Session {
         // target was removed first, shifting the landing slot up by that count
         // (the Move/Insert/InsertComment mutations already account for it, so
         // the cursor must too -- else a downward move lands on the next row).
-        // `node_shift` covers the nodes; the comment sources above the target
-        // add the rest.
-        let comment_shift = if is_cut {
-            comment_ords
-                .iter()
-                .filter(|o| o.is_some_and(|o| o < target.index))
-                .count()
-        } else {
-            0
-        };
         let pasted = node_entries.len() + comment_entries.len();
         for i in 0..=target.parent.len() {
             self.expanded.insert(target.parent[..i].to_vec());
@@ -500,10 +468,7 @@ impl Session {
         if let Some(parent) = self.tree.node_at(&target.parent) {
             let n = parent.children.len();
             if pasted > 0 && n > 0 {
-                let start = target
-                    .index
-                    .saturating_sub(node_shift + comment_shift)
-                    .min(n - 1);
+                let start = target.index.saturating_sub(shift).min(n - 1);
                 if let Some(first) = parent.children.get(start).map(|c| c.path.clone()) {
                     self.cursor = first;
                 }

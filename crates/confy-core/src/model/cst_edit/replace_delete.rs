@@ -8,11 +8,11 @@ use super::dotted_table::{
     dotted_ancestor_prefix_len, dotted_member_entries, inline_ancestor_len, inline_member_entries,
     is_headerless_table, replace_dotted_table, replace_inline_dotted_table, strip_key_prefix,
 };
-use super::move_paste::quote_key_seg;
+use super::move_paste::{quote_key_seg, trivia_tokens};
 use super::rename::is_key_seg;
 use super::tree_nav::{
-    comment_block_range, comment_block_range_in, extend_over_newline, extend_over_newline_in,
-    is_scalar_kind, next_is_header, node_at, resolve_insert_at, retract_over_line_indent,
+    comment_block_range, comment_block_range_in, extend_over_newline_in, is_scalar_kind,
+    next_is_header, node_at, resolve_insert_at, retract_over_line_indent,
 };
 
 use crate::model::cst_project::{header_path, walk, CstIndex, Target};
@@ -765,137 +765,6 @@ fn comment_lines(els: &[SyntaxElement], first: usize) -> (usize, usize) {
     )
 }
 
-/// Delete the node at `path`. A keyed entry (leaf / array / inline table) at the
-/// document or table scope is removed with its trailing newline; a comment block is
-/// removed with its trailing newline. Because comments are independent nodes now,
-/// deleting an entry leaves any adjacent comment in place for free.
-pub(crate) fn delete(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError> {
-    // The Root is not *missing*, it is undeletable — `NotFound` used to make
-    // the TUI say "delete error: path not found" on the `d` key over the root
-    // row. `Unsupported` is the honest variant (F8).
-    if path.is_empty() {
-        return Err(MutateError::Unsupported);
-    }
-    let (proj, idx) = walk(tree, "");
-    // A table's definition is an open set of member spans (dotted entries and/or
-    // `[…]` sections, possibly scattered) — delete fans out over all of them, in
-    // reverse document order so earlier spans stay valid.
-    if node_at(&proj.root, path).is_some_and(|n| matches!(n.kind, NodeKind::Table))
-        && matches!(path.last(), Some(Seg::Key(_)))
-    {
-        let spans = table_member_spans(&idx, path);
-        if !spans.is_empty() {
-            // Release the whole-document index before splicing: a rowan
-            // mutable tree finds a child by scanning its *live* children,
-            // so traversing with this index alive is 11-17x slower (see the
-            // note in `move_paste.rs::move_nodes`). `spans` is self-contained.
-            drop(idx);
-            drop(proj);
-            for s in spans.iter().rev() {
-                match s {
-                    MemberSpan::Entry(e) => detach_entry_line(e),
-                    MemberSpan::Section(h) => {
-                        let i = h.index();
-                        let end = section_end_strict_from(h);
-                        tree.splice_children(i..end, vec![]);
-                    }
-                }
-            }
-            return Ok(());
-        }
-        // A synthetic `[T/D]` table *inside an inline table*: fan out over its
-        // member entries in the `{ … }` (reverse order keeps separators valid).
-        if inline_ancestor_len(&proj.root, path).is_some() {
-            let members = inline_member_entries(&idx, path);
-            if !members.is_empty() {
-                for m in members.iter().rev() {
-                    if let Some(parent) = m.parent() {
-                        delete_seq_element(&parent, m.index());
-                    }
-                }
-                return Ok(());
-            }
-        }
-    }
-    let target = match idx.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone()) {
-        Some(t) => t,
-        None => return Err(MutateError::NotFound),
-    };
-    drop(idx);
-    drop(proj);
-    match target {
-        Target::Comment(first) => {
-            let parent = first.parent().ok_or(MutateError::NotFound)?;
-            let els: Vec<_> = parent.children_with_tokens().collect();
-            let (start, end) = comment_lines(&els, first.index());
-            parent.splice_children(start..end, vec![]);
-            Ok(())
-        }
-        Target::Entry(entry) => {
-            let parent = entry.parent().ok_or(MutateError::NotFound)?;
-            match parent.kind() {
-                // Document / table scope: the entry occupies its own line.
-                SyntaxKind::ROOT => {
-                    let i = entry.index();
-                    let end = extend_over_newline(&parent, i + 1);
-                    parent.splice_children(i..end, vec![]);
-                    Ok(())
-                }
-                // Inline-table member: remove the entry with its `,` separator.
-                SyntaxKind::INLINE_TABLE => {
-                    delete_seq_element(&parent, entry.index());
-                    Ok(())
-                }
-                _ => Err(MutateError::Unsupported),
-            }
-        }
-        Target::ArrayElement(value) => {
-            let arr = value.parent().ok_or(MutateError::NotFound)?;
-            delete_seq_element(&arr, value.index());
-            Ok(())
-        }
-        // Delete a whole array-of-tables (`d` on the `[[x]]` group): remove every
-        // section whose header path equals this one, bottom-up.
-        Target::AotGroup => {
-            let mut starts: Vec<usize> = tree
-                .children_with_tokens()
-                .enumerate()
-                .filter_map(|(k, e)| match e {
-                    NodeOrToken::Node(n)
-                        if n.kind() == SyntaxKind::TABLE_ARRAY_HEADER
-                            && header_path(&n) == path =>
-                    {
-                        Some(k)
-                    }
-                    _ => None,
-                })
-                .collect();
-            starts.sort_unstable();
-            for &i in starts.iter().rev() {
-                let end = section_end_strict(tree, i);
-                tree.splice_children(i..end, vec![]);
-            }
-            Ok(())
-        }
-        // Delete a whole `[table]` section (header + entries + nested sub-tables).
-        Target::Header(header) => {
-            let i = header.index();
-            let end = section_end_from(&header, path);
-            tree.splice_children(i..end, vec![]);
-            Ok(())
-        }
-        // Delete one `[[aot]]` entry: its full extent — header + entries + its
-        // own sub-sections (`[fruit.physical]`), up to the group's next entry or
-        // a foreign header.
-        Target::AotEntry(header) => {
-            let i = header.index();
-            let end = aot_entry_end_from(&header, &header_path(&header));
-            tree.splice_children(i..end, vec![]);
-            Ok(())
-        }
-    }
-}
-
 /// Like [`section_end`] but stops at the *next header of any kind* — used for a
 /// single array-of-tables entry, where the following `[[x]]` is a separate entry.
 pub(crate) fn section_end_strict(tree: &SyntaxNode, header_idx: usize) -> usize {
@@ -1158,7 +1027,7 @@ pub(crate) fn array_insert_comment(
         }
     }
 
-    let line = comment_line_elements(&indent, text)?;
+    let mut line = comment_line_elements(&indent, text)?;
     let at = if let Some(&ci) = slots.get(index) {
         // Before the slot's line: its leading indent WS if present, else the token.
         if ci > 0
@@ -1174,6 +1043,16 @@ pub(crate) fn array_insert_comment(
             .position(|e| matches!(e, NodeOrToken::Token(t) if t.kind() == SyntaxKind::BRACKET_END))
             .ok_or(MutateError::Unsupported)?
     };
+    // Elements can share a line; the comment needs its own, or it becomes the
+    // trailing comment of the element before it.
+    let shares_line = els[..at]
+        .iter()
+        .rev()
+        .take_while(|e| e.kind() != SyntaxKind::NEWLINE)
+        .any(|e| matches!(e.kind(), SyntaxKind::VALUE | SyntaxKind::COMMENT));
+    if shares_line {
+        line.splice(0..0, trivia_tokens("\n"));
+    }
     arr.splice_children(at..at, line);
     Ok(())
 }

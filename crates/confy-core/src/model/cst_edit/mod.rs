@@ -126,8 +126,7 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             target,
             on_collision,
         } => {
-            move_nodes(&tree, &sources, &target, on_collision)?;
-            tree
+            return finish(move_nodes(syntax, &sources, &target, on_collision)?);
         }
         Mutation::ConvertKind { path, target } => {
             convert_kind(&tree, &path, target)?;
@@ -151,12 +150,15 @@ fn finish(text: String) -> Result<(SyntaxNode, String), MutateError> {
     // tree the caller commits. Cloning `Parse` only bumps the green node's
     // refcount, so both consuming views are effectively free.
     let parse = taplo::parser::parse(&text);
+    if let Some(e) = parse.errors.first() {
+        return Err(MutateError::Illegal(e.to_string()));
+    }
     validate_dom(parse.clone().into_dom())?;
     Ok((parse.into_syntax(), text))
 }
 
-/// Semantic backstop run on every successful mutation before commit: taplo's
-/// parser is syntax-only (a duplicate `[a]` section or re-defined key parses
+/// Semantic backstop run on every successful mutation before commit, next to the
+/// syntax check in `finish`: taplo's parser is syntax-only (a duplicate `[a]` section or re-defined key parses
 /// clean), so the result is checked with taplo's DOM validation, which rejects
 /// conflicting keys / table redefinitions while accepting every legal layout
 /// (scattered `[a] … [a.sub]`, dotted siblings, AoT re-openings, the

@@ -6,6 +6,9 @@ use confy_core::model::document::{ConfigDocument, DocFormat, Mutation};
 use confy_core::model::node::{Node, NodeKind, Path, Seg};
 use confy_core::session::Session;
 
+mod common;
+use common::{ids, Gen, Rng};
+
 use DocFormat::{Json, Toml, Yaml};
 
 fn k(s: &str) -> Seg {
@@ -97,184 +100,11 @@ fn json_delete_takes_the_rows_own_trailing_comment() {
 
 // ---- random documents, random selections ----
 
-/// xorshift64: seeded, so a failure repeats.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-    fn one_in(&mut self, n: usize) -> bool {
-        self.below(n) == 0
-    }
-}
-
-/// Builds documents in which every scalar and comment holds a unique
-/// six-digit number, so what survived an edit can be read off the text.
-struct Gen {
-    rng: Rng,
-    next: usize,
-    out: String,
-}
-
-impl Gen {
-    fn id(&mut self) -> usize {
-        self.next += 1;
-        self.next
-    }
-    fn comment(&mut self, pad: &str, mark: &str) {
-        while self.rng.one_in(3) {
-            let id = self.id();
-            self.out.push_str(&format!("{pad}{mark} c{id}\n"));
-        }
-    }
-    fn trailing(&mut self, mark: &str) {
-        if self.rng.one_in(4) {
-            let id = self.id();
-            self.out.push_str(&format!(" {mark} t{id}"));
-        }
-    }
-
-    /// `[…]` / `{…}` in JSON or TOML spelling.
-    fn inline(&mut self, format: DocFormat, depth: usize) {
-        let (mark, sep) = match format {
-            Json => ("//", ": "),
-            Toml => ("#", " = "),
-            Yaml => ("#", ": "),
-        };
-        let table = self.rng.one_in(2);
-        // TOML inline tables and YAML flow collections stay on one line.
-        let multiline =
-            format == Json && self.rng.one_in(2) || format == Toml && !table && self.rng.one_in(2);
-        let pad = "  ".repeat(depth + 1);
-        let n = self.rng.below(5);
-        self.out.push(if table { '{' } else { '[' });
-        if multiline {
-            self.out.push('\n');
-        }
-        for i in 0..n {
-            if multiline {
-                self.comment(&pad, mark);
-                self.out.push_str(&pad);
-            }
-            if table {
-                let quote = if format == Json { "\"" } else { "" };
-                self.out.push_str(&format!("{quote}k{i}{quote}{sep}"));
-            }
-            if depth < 3 && self.rng.one_in(3) {
-                self.inline(format, depth + 1);
-            } else {
-                let id = self.id();
-                self.out.push_str(&id.to_string());
-            }
-            if i + 1 < n {
-                self.out.push(',');
-                if !multiline {
-                    self.out.push(' ');
-                }
-            }
-            if multiline {
-                self.trailing(mark);
-                self.out.push('\n');
-            }
-        }
-        if multiline {
-            self.comment(&pad, mark);
-            self.out.push_str(&"  ".repeat(depth));
-        }
-        self.out.push(if table { '}' } else { ']' });
-    }
-
-    fn toml_entries(&mut self) {
-        for i in 0..self.rng.below(4) {
-            self.comment("", "#");
-            let dotted = ["", "d.", "d.e."][self.rng.below(3)];
-            self.out.push_str(&format!("{dotted}k{i} = "));
-            if self.rng.one_in(2) {
-                self.inline(Toml, 0);
-            } else {
-                let id = self.id();
-                self.out.push_str(&id.to_string());
-            }
-            self.trailing("#");
-            self.out.push('\n');
-            if self.rng.one_in(4) {
-                self.out.push('\n');
-            }
-        }
-    }
-
-    fn toml(&mut self) {
-        self.toml_entries();
-        for i in 0..self.rng.below(5) {
-            let header = match self.rng.below(4) {
-                0 => format!("[s{i}]"),
-                1 => format!("[p.s{i}]"),
-                2 => format!("[p.t{i}]\nx = {}\n[p.t{i}.sub]", self.id()),
-                _ => "[[g]]".to_string(),
-            };
-            self.out.push_str(&header);
-            self.out.push('\n');
-            self.toml_entries();
-        }
-    }
-
-    fn yaml(&mut self, depth: usize) {
-        let pad = "  ".repeat(depth);
-        let map = self.rng.one_in(2);
-        for i in 0..1 + self.rng.below(4) {
-            self.comment(&pad, "#");
-            let lead = if map { format!("k{i}:") } else { "-".into() };
-            self.out.push_str(&format!("{pad}{lead}"));
-            match self.rng.below(if depth < 3 { 4 } else { 2 }) {
-                0 => {
-                    let id = self.id();
-                    self.out.push_str(&format!(" {id}"));
-                    self.trailing("#");
-                    self.out.push('\n');
-                }
-                1 => {
-                    self.out.push(' ');
-                    self.inline(Yaml, 0);
-                    self.out.push('\n');
-                }
-                _ => {
-                    self.out.push('\n');
-                    self.yaml(depth + 1);
-                }
-            }
-        }
-    }
-}
-
-fn ids(text: &str) -> Vec<usize> {
-    text.split(|c: char| !c.is_ascii_digit())
-        .filter(|w| w.len() == 6)
-        .map(|w| w.parse().unwrap())
-        .collect()
-}
-
 fn random_deletes(format: DocFormat, seed: u64) {
     let mut rng = Rng(seed);
     let mut cases = 0;
     for _ in 0..1500 {
-        let mut g = Gen {
-            rng: Rng(1 + rng.below(1 << 60) as u64),
-            next: 100_000,
-            out: String::new(),
-        };
-        match format {
-            Json => {
-                g.inline(Json, 0);
-                g.out.push('\n');
-            }
-            Toml => g.toml(),
-            Yaml => g.yaml(0),
-        }
-        let src = g.out;
+        let src = Gen::document(format, 1 + rng.below(1 << 60) as u64);
         let Ok(mut doc) = AnyDocument::from_str_as(&src, format) else {
             panic!("generated an invalid document:\n{src}");
         };

@@ -183,6 +183,8 @@ pub(crate) fn aot_entry_end_from(header: &SyntaxNode, group_path: &[Seg]) -> usi
 enum EntryEvent {
     Header(Vec<Seg>),
     Entry(String),
+    /// A comment line. The flattened form has no place for it and drops it.
+    Comment(String),
 }
 
 fn walk_aot_entry_body(
@@ -195,6 +197,11 @@ fn walk_aot_entry_body(
     let els: Vec<_> = tree.children_with_tokens().collect();
     let mut events = Vec::new();
     for el in &els[i + 1..end] {
+        if let NodeOrToken::Token(t) = el {
+            if t.kind() == SyntaxKind::COMMENT {
+                events.push(EntryEvent::Comment(t.text().trim_end().to_string()));
+            }
+        }
         if let NodeOrToken::Node(n) = el {
             match n.kind() {
                 SyntaxKind::TABLE_ARRAY_HEADER => return Err(MutateError::Unsupported),
@@ -235,6 +242,7 @@ pub(crate) fn aot_entry_member_fragments(
             } else {
                 format!("{prefix}.{text}\n")
             }),
+            EntryEvent::Comment(_) => {}
         }
     }
     Ok(frags)
@@ -257,7 +265,7 @@ pub(crate) fn aot_entry_section_body(
     for ev in walk_aot_entry_body(tree, header)? {
         match ev {
             EntryEvent::Header(rel) => body.push_str(&format!("[{}]\n", path_key_display(&rel))),
-            EntryEvent::Entry(text) => {
+            EntryEvent::Entry(text) | EntryEvent::Comment(text) => {
                 body.push_str(&text);
                 body.push('\n');
             }

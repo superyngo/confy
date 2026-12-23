@@ -63,6 +63,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    padded in display cells (unicode-width, so a translated CJK name still lines
                    up). Used by all three backends' kind_options AND the datetime type picker
     node.rs        Seg, ScalarType, Format, NodeKind, Node, NodeTree (+ node_at lookup)
+    slot.rs        where a `Move` lands once its sources are deleted
     document.rs    ConfigDocument trait (+ to_value), DocFormat, Mutation, Target, OnCollision, ConvertAbort, errors
     value.rs       format-neutral Value/Item tree for conversion (has_null/has_datetime)
     convert.rs     document-level conversion: tree_to_value walk (+ tree_to_value_lenient, the

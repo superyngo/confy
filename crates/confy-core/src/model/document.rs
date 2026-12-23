@@ -323,6 +323,9 @@ pub enum Mutation {
         path: Path,
         text: String,
     },
+    /// Move `sources` (rows and standalone comments) to `target` as one edit. Every
+    /// path and `target.index` address the document as it is before the edit; the
+    /// comments land ahead of the rows, each group in the order given.
     Move {
         sources: Vec<Path>,
         target: Target,
