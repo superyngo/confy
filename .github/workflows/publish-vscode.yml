@@ -78,7 +78,7 @@ jobs:
         working-directory: editors/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx ovsx publish confy-vscode.vsix -p "$OVSX_PAT"
+        run: npx --yes ovsx@1.5.0 publish confy-vscode.vsix -p "$OVSX_PAT"
 
       - name: Sync RELEASES.md — VS Code extension version
         if: ${{ inputs.dry_run != true }}

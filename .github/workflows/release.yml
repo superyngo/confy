@@ -148,7 +148,7 @@ jobs:
 
       # aarch64 musl: Ubuntu has no aarch64-musl gcc package, so build inside
       # the `cross` Docker image, which ships the full musl cross toolchain.
-      - uses: cargo-bins/cargo-binstall@main
+      - uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
         if: matrix.kind == 'linux-arm-musl'
       - name: Build (aarch64 musl via cross)
         if: matrix.kind == 'linux-arm-musl'

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- build(ci): the release workflows use fixed versions of `cargo-binstall` and `ovsx` instead of the newest one
 - docs: close `B88` as `D114`; record that a deeply indented YAML comment can become text (B89)
 - fix(yaml): the comment above a row no longer goes with the table or list before it. Deleting, moving or commenting out that table took the comment along, and a conversion wrote it inside. The indentation decides now: a comment that is not indented deeper than the table's key belongs to the row below. Also, a comment indented less than the rows around it no longer becomes part of a multi-line text when they are moved (B88)
 - docs: record that the website has not been updated since about v1.3.4
