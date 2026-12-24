@@ -359,7 +359,7 @@ fn is_standalone_comment(tok: &SyntaxToken) -> bool {
 /// at the very end) OR we look at the next siblings at the MAPPING level.
 /// In the YAML tree, a trailing `# comment` after a scalar value is emitted as
 /// a COMMENT token inside the MAP_ENTRY (via bump_trailing in parse_scalar_value).
-fn trailing_comment_of_entry(entry: &SyntaxNode) -> Option<String> {
+pub(crate) fn trailing_comment_of_entry(entry: &SyntaxNode) -> Option<String> {
     // Walk the entry's own trailing tokens: WHITESPACE* COMMENT? NEWLINE?
     // The COMMENT token just before the terminal NEWLINE (if any) is trailing.
     // We scan from the end backward.

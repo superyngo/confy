@@ -269,10 +269,31 @@ fn owner_path<'a>(idx: &'a CstIndex, header: &SyntaxNode) -> &'a [Seg] {
         .map_or(&[], |(p, _)| p.as_slice())
 }
 
+/// The comment at the end of an entry's or a header's line.
+fn end_comment(node: &SyntaxNode) -> Option<String> {
+    let last = node.last_token()?;
+    (last.kind() == SyntaxKind::COMMENT).then(|| last.text().trim_end().to_string())
+}
+
+/// `comment` as the end of a line.
+fn line_tail(comment: &Option<String>) -> String {
+    comment
+        .as_ref()
+        .map_or_else(String::new, |c| format!("  {c}"))
+}
+
+/// `comment` as a line of its own, for dotted keys: no line stands for their table.
+fn line_above(comment: &Option<String>) -> String {
+    comment
+        .as_ref()
+        .map_or_else(String::new, |c| format!("{c}\n"))
+}
+
 /// `K` on an `[A/T]` group: rewrite the whole group as a keyed array of inline
 /// tables (`key = [{ … }, …]`, inline or multiline) — the two container kinds
 /// are equivalent. Requires a contiguous group span whose entries hold only
-/// plain single-line `ENTRY` lines (no sub-sections) and no comments. The
+/// plain single-line `ENTRY` lines (no sub-sections) and no comments, but for
+/// the one on the header of a group with a single entry. The
 /// replacement entry lands at the first `[[header]]`'s slot, legal only when
 /// the nearest preceding header is the parent scope's own `[table]` (or none,
 /// at root) — the same capture rule as the `[T/S]` conversions.
@@ -294,10 +315,14 @@ pub(crate) fn convert_aot_to_array(
     // Gather each entry's member texts, rejecting content an inline table
     // can't keep.
     let mut entries: Vec<Vec<String>> = Vec::new();
+    let mut header_comment = None;
     for el in &els[start..end] {
         match el {
             NodeOrToken::Node(n) => match n.kind() {
-                SyntaxKind::TABLE_ARRAY_HEADER => entries.push(Vec::new()),
+                SyntaxKind::TABLE_ARRAY_HEADER => {
+                    header_comment = header_comment.or_else(|| end_comment(n));
+                    entries.push(Vec::new());
+                }
                 SyntaxKind::ENTRY => {
                     if n.descendants_with_tokens().any(
                         |c| matches!(&c, NodeOrToken::Token(t) if t.kind() == SyntaxKind::COMMENT),
@@ -324,6 +349,12 @@ pub(crate) fn convert_aot_to_array(
             _ => {}
         }
     }
+    if header_comment.is_some() && entries.len() > 1 {
+        return Err(MutateError::Illegal(
+            "the group holds comments — remove them first".into(),
+        ));
+    }
+    let tail = line_tail(&header_comment);
     let preceding = els[..start].iter().rev().find_map(|el| match el {
         NodeOrToken::Node(n)
             if matches!(
@@ -363,10 +394,10 @@ pub(crate) fn convert_aot_to_array(
             s.push_str(e);
             s.push_str(",\n");
         }
-        s.push_str("]\n");
+        s.push_str(&format!("]{tail}\n"));
         s
     } else {
-        format!("{key} = [{}]\n", elems.join(", "))
+        format!("{key} = [{}]{tail}\n", elems.join(", "))
     };
     let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
@@ -438,8 +469,9 @@ pub(crate) fn convert_array_to_aot(
     }
     let header = path_key_display(path);
     let mut text = String::new();
+    let mut tail = line_tail(&end_comment(&entry));
     for it in &tables {
-        text.push_str(&format!("[[{header}]]\n"));
+        text.push_str(&format!("[[{header}]]{}\n", std::mem::take(&mut tail)));
         for e in it.children().filter(|c| c.kind() == SyntaxKind::ENTRY) {
             text.push_str(&format!("{}\n", e.to_string().trim()));
         }
@@ -535,11 +567,15 @@ pub(crate) fn convert_table(
             .find(|c| c.kind() == SyntaxKind::KEY)
             .map(|k| k.to_string().trim().to_string())
             .ok_or(MutateError::Unsupported)?;
+        let comment = end_comment(entry);
         let text = match target {
             KT::TableInline => return Err(MutateError::Illegal("table is already inline".into())),
-            KT::TableDotted => members
-                .iter()
-                .map(|m| Ok(format!("{}\n", prefix_entry_text(&key_text, m)?)))
+            KT::TableDotted => std::iter::once(Ok(line_above(&comment)))
+                .chain(
+                    members
+                        .iter()
+                        .map(|m| Ok(format!("{}\n", prefix_entry_text(&key_text, m)?))),
+                )
                 .collect::<Result<String, MutateError>>()?,
             KT::TableScope => {
                 if entry_follows_before_next_header(tree, entry.index()) {
@@ -548,8 +584,9 @@ pub(crate) fn convert_table(
                     ));
                 }
                 format!(
-                    "[{}]\n{}",
+                    "[{}]{}\n{}",
                     path_key_display(path),
+                    line_tail(&comment),
                     members.iter().map(|m| format!("{m}\n")).collect::<String>()
                 )
             }
@@ -679,6 +716,7 @@ pub(crate) fn convert_table(
     // The key prefix relative to the capturing scope (own key for a nested
     // table, the full path at root).
     let rel_prefix = path_key_display(&path[parent_path.len()..]);
+    let comment = end_comment(&h);
     let text = match target {
         KT::TableScope => return Err(MutateError::Illegal("table is already a [scope]".into())),
         KT::TableDotted => {
@@ -689,7 +727,8 @@ pub(crate) fn convert_table(
             }
             // Keep the body verbatim, prefixing each entry line; comments and
             // blank lines survive in place.
-            body.iter()
+            let rows = body
+                .iter()
                 .map(|el| match el {
                     NodeOrToken::Node(n) if n.kind() == SyntaxKind::ENTRY => {
                         prefix_entry_text(&rel_prefix, n.to_string().trim_start())
@@ -697,7 +736,8 @@ pub(crate) fn convert_table(
                     NodeOrToken::Node(n) => Ok(n.to_string()),
                     NodeOrToken::Token(t) => Ok(t.text().to_string()),
                 })
-                .collect::<Result<String, _>>()?
+                .collect::<Result<String, _>>()?;
+            line_above(&comment) + &rows
         }
         KT::TableInline => {
             if body
@@ -722,7 +762,11 @@ pub(crate) fn convert_table(
                     "a multi-line member cannot live in an inline table".into(),
                 ));
             }
-            format!("{rel_prefix} = {{ {} }}\n", ms.join(", "))
+            format!(
+                "{rel_prefix} = {{ {} }}{}\n",
+                ms.join(", "),
+                line_tail(&comment)
+            )
         }
         _ => unreachable!(),
     };

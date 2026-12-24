@@ -8,7 +8,7 @@ use super::resolve::resolve_in;
 use super::rows::{entry_column, replace_entry};
 use crate::model::document::MutateError;
 use crate::model::node::{NodeKind, ScalarType, Seg};
-use crate::model::yaml::project::{Target, YamlIndex};
+use crate::model::yaml::project::{trailing_comment_of_entry, Target, YamlIndex};
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
 pub(crate) fn convert_kind(
@@ -247,7 +247,8 @@ pub(crate) fn convert_container(
             format!("{key_prefix} {flow}\n")
         }
     } else {
-        // Flow → block.
+        // Flow → block. A comment behind the collection stays on the first line.
+        let tail = trailing_comment_of_entry(&entry).map_or_else(String::new, |c| format!("  {c}"));
         let child_indent = indent + 2;
         let members = block_members_from_flow(&coll, is_map)?;
         if members.is_empty() {
@@ -265,8 +266,8 @@ pub(crate) fn convert_container(
             body.push_str(&line);
         }
         if is_map_entry {
-            format!("{key_prefix}:\n{body}")
-        } else if is_map {
+            format!("{key_prefix}:{tail}\n{body}")
+        } else if is_map && tail.is_empty() {
             // Seq element holding a map: compact `- key: v` form — the first
             // member rides the dash line, the rest align under it. (An empty
             // dash line then an indented map parses fine but reads as a stray
@@ -277,8 +278,9 @@ pub(crate) fn convert_container(
             }
             s
         } else {
-            // Seq element holding a nested sequence: `-\n  - ...`.
-            format!("{key_prefix}\n{body}")
+            // Seq element holding a nested sequence, `-\n  - ...`, or a map whose
+            // comment needs the dash line.
+            format!("{key_prefix}{tail}\n{body}")
         }
     };
 
