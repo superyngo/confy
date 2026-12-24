@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- feat(web): the website sends a Content-Security-Policy, the one the desktop app has: only its own scripts run, and no other page can show it in a frame
 - fix(core): `K` keeps the comment at the end of a table's or list's line. In TOML and YAML it was dropped. For dotted keys, which have no line for the table, it goes on a line above them; a TOML group with a comment on one of several headers is refused
 - fix(yaml): a key with only comments under it converts to `null`, with the comments above it. It became an empty table, which a schema check saw as well. TOML has no null, so such a file is refused for TOML, as one with an empty `key:` already was
 - fix(json): a key written with an escape, such as `"\u0062"`, gets the value list, description and limits of its schema, and is checked again after an edit

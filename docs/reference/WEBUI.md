@@ -973,7 +973,7 @@ host's real binary (`crates/confy-ffi/functional_smoke.mjs` drives the same
 
 The hosted site is **<https://confy.turkeyang.net/>**, deployed via **Cloudflare
 Workers Builds** Git integration (config lives in the CF dashboard, not in a
-GitHub Actions workflow). The repo carries two deploy files:
+GitHub Actions workflow). The repo carries three deploy files:
 
 - `web/cf-build.sh` — the CF **build command** (`bash web/cf-build.sh`): installs
   Rust/wasm-pack if absent, runs wasm-pack with `CARGO_PROFILE_RELEASE_OPT_LEVEL=z`, then
@@ -981,6 +981,9 @@ GitHub Actions workflow). The repo carries two deploy files:
   and there is no separate assembly step because `build.mjs` itself invokes
   `web/assemble-dist.mjs` (the single source of truth for the runtime-only dist file list).
   `web/dist` is gitignored.
+- `web/_headers` — the response headers of the site (Cloudflare reads it from `web/dist`): the
+  Content-Security-Policy, the desktop app's without its `ipc:` part ([TAURI.md](TAURI.md)).
+  `csp.spec.mjs` keeps the two the same; `npm run serve` does not send it.
 - `wrangler.toml` — the CF **deploy command** (`npx wrangler deploy`) reads it:
   an assets-only Worker named `confy` serving `web/dist`.
 

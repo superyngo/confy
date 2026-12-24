@@ -13,6 +13,7 @@ await mkdir(touchDir, { recursive: true });
 await mkdir(iconsDir, { recursive: true });
 
 for (const src of [
+  "_headers",
   "index.html",
   "touch.html",
   "privacy.html",
