@@ -281,6 +281,21 @@ impl NodeTree {
         }
         Some(cur)
     }
+
+    /// `path` with the key of every node that has one. Only a repeated JSON key
+    /// differs: its path has the position, but a schema knows it by name.
+    pub fn key_path(&self, path: &[Seg]) -> Path {
+        (1..=path.len())
+            .map(|len| match self.node_at(&path[..len]) {
+                Some(n)
+                    if n.key_sign != KeySign::None && matches!(path[len - 1], Seg::Index(_)) =>
+                {
+                    Seg::Key(n.key.clone())
+                }
+                _ => path[len - 1].clone(),
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

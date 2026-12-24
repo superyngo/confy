@@ -55,13 +55,14 @@ export function isCommentRow(r: ViewRow): boolean {
   return r.type_label === "comment";
 }
 
-// A positional node (array element / AoT entry) is addressed by `Seg::Index`;
-// it is keyless — core hands it a display key like "[0]", which hosts render
+// A positional node (array element / AoT entry) is addressed by `Seg::Index`,
+// as a JSON member whose key is there twice also is, but it is keyless — core hands it a display key like "[0]", which hosts render
 // faintly instead of as a real key. Previously duplicated across render.ts,
 // touch/render.ts and panel.ts.
 export function isPositional(r: ViewRow): boolean {
   const last = r.path[r.path.length - 1];
-  return last !== undefined && "Index" in last;
+  const keyed = r.key_sign !== undefined && r.key_sign !== "none";
+  return last !== undefined && "Index" in last && !keyed;
 }
 
 // A branch is open iff the next visible row is one level deeper (the

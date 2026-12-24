@@ -1907,7 +1907,7 @@ impl Session {
             .unwrap_or(false);
         let parent_path = &path[..path.len() - 1];
         let parent = self.tree.node_at(parent_path);
-        match path.last() {
+        match self.tree.key_path(&path).last() {
             Some(Seg::Index(_)) => {
                 let parent_is_array = parent
                     .map(|p| matches!(p.kind, NodeKind::Array))
@@ -2111,7 +2111,7 @@ impl Session {
         self.schema
             .as_ref()
             .and_then(|s| s.raw.as_ref())
-            .map(|raw| crate::schema::hints_edit::resolve_edit_hint(raw, path))
+            .map(|raw| crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path)))
             .unwrap_or(crate::schema::EditHint::None)
     }
 
@@ -2127,7 +2127,9 @@ impl Session {
         self.schema
             .as_ref()
             .and_then(|s| s.raw.as_ref())
-            .and_then(|raw| crate::schema::hints_edit::resolve_schema_info(raw, path))
+            .and_then(|raw| {
+                crate::schema::hints_edit::resolve_schema_info(raw, &self.tree.key_path(path))
+            })
     }
 
     /// After a value commit, surface any resulting schema violation at
@@ -2151,7 +2153,7 @@ impl Session {
         }
         let mut msg = messages.join("; ");
         if let Some(raw) = state.raw.as_ref() {
-            match crate::schema::hints_edit::resolve_edit_hint(raw, path) {
+            match crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path)) {
                 crate::schema::EditHint::Enum(options) => {
                     let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
                     if !labels.is_empty() {
@@ -2231,7 +2233,9 @@ impl Session {
             (Some(path), Some(schema)) if schema.fully_analyzable => schema
                 .raw
                 .as_ref()
-                .map(|raw| !crate::schema::dirty_check::path_is_constrained(raw, path))
+                .map(|raw| {
+                    !crate::schema::dirty_check::path_is_constrained(raw, &self.tree.key_path(path))
+                })
                 .unwrap_or(false),
             _ => false,
         };

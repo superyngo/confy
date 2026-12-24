@@ -45,9 +45,14 @@ pub(super) fn find_container(tree: &SyntaxNode, parent: &[Seg]) -> Result<Syntax
                     .ok_or(MutateError::NotFound)?
             }
             Seg::Index(i) => {
-                // An index counts comments too, like the items do.
+                // An index counts comments too, like the items do. In an object
+                // it is a member whose key was there before.
                 let elem = match collect_items_with_anchors(&container).into_iter().nth(*i) {
                     Some((_, rowan::NodeOrToken::Node(n))) if n.kind() == SyntaxKind::VALUE => n,
+                    Some((_, rowan::NodeOrToken::Node(n))) => n
+                        .children()
+                        .find(|c| c.kind() == SyntaxKind::VALUE)
+                        .ok_or(MutateError::NotFound)?,
                     _ => return Err(MutateError::NotFound),
                 };
                 elem.children()

@@ -60,14 +60,10 @@ pub(super) fn insert_all(
                 match on_collision {
                     OnCollision::Cancel => return Err(MutateError::Collision(key)),
                     OnCollision::Overwrite => {
-                        // Remove the colliding member; the new one replaces it.
-                        let ci = items
-                            .iter()
-                            .position(|it| member_key_of_text(it).as_deref() == Some(key.as_str()));
-                        if let Some(ci) = ci {
-                            items.remove(ci);
-                            at -= usize::from(ci < at);
-                        }
+                        // The new member replaces every one with its key.
+                        let hit = |it: &String| member_key_of_text(it).as_ref() == Some(&key);
+                        at -= items[..at].iter().filter(|it| hit(it)).count();
+                        items.retain(|it| !hit(it));
                     }
                     OnCollision::Rename => {
                         key = crate::model::node::next_available_key(&key, |c| {

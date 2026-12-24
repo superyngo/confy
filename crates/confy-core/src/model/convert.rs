@@ -20,7 +20,7 @@ use crate::model::any_doc::AnyDocument;
 use crate::model::cst_edit::escape::{encode_basic_string, string_inner, unescape_basic};
 use crate::model::cst_edit::keys::{key_path_text, quote_key_seg};
 use crate::model::document::{ConfigDocument, ConvertAbort, DocFormat};
-use crate::model::node::{Format, Node, NodeKind, NodeTree, ScalarType, Seg};
+use crate::model::node::{Format, KeySign, Node, NodeKind, NodeTree, ScalarType, Seg};
 use crate::model::value::{Item, Value};
 use crate::model::yaml::edit::{decode_block, decode_double, encode_double, yaml_unprintable};
 use crate::model::yaml::project::classify_plain_scalar;
@@ -397,8 +397,11 @@ fn items_of(
         }
         let value = node_value(child, src, warnings)?;
         let key = match child.path.last() {
-            // A JSON path keeps the key as written; the other two decode it.
-            Some(Seg::Key(k)) if src.format == DocFormat::Json => Some(unescape_json(k, warnings)),
+            // JSON keeps the key as written, and the path of a repeated one has
+            // its position; the other two decode it.
+            _ if src.format == DocFormat::Json => {
+                (child.key_sign != KeySign::None).then(|| unescape_json(&child.key, warnings))
+            }
             Some(Seg::Key(k)) => Some(k.clone()),
             _ => None,
         };

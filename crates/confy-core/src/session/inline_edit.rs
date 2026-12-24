@@ -48,7 +48,7 @@ impl Session {
         let (key, is_element) = if is_comment {
             (String::new(), false)
         } else {
-            match row.path.last() {
+            match self.tree.key_path(&row.path).last() {
                 Some(Seg::Key(k)) => (k.clone(), false),
                 Some(Seg::Index(_)) => (String::new(), true),
                 None => return,
@@ -81,7 +81,12 @@ impl Session {
                 .schema
                 .as_ref()
                 .and_then(|s| s.raw.as_ref())
-                .map(|raw| crate::schema::hints_edit::resolve_edit_hint(raw, &row.path))
+                .map(|raw| {
+                    crate::schema::hints_edit::resolve_edit_hint(
+                        raw,
+                        &self.tree.key_path(&row.path),
+                    )
+                })
             {
                 if !options.is_empty() {
                     let opts: Vec<(String, String)> = options
@@ -158,7 +163,7 @@ impl Session {
             Some(r) => r,
             None => return,
         };
-        let key = match row.path.last() {
+        let key = match self.tree.key_path(&row.path).last() {
             Some(Seg::Key(k)) => k.clone(),
             _ => return,
         };
@@ -417,7 +422,7 @@ impl Session {
             EditField::Value => (e.other_buffer.clone(), e.buffer.clone()),
             EditField::Name => (e.buffer.clone(), e.other_buffer.clone()),
         };
-        let is_element = matches!(e.path.last(), Some(Seg::Index(_)));
+        let is_element = e.is_element;
         let split = self.doc.as_ref().map(|d| d.split_value_comment(&raw_value));
         let (value_str, new_trailing) = match split {
             Some((v, c)) => (v, c),
@@ -1068,7 +1073,7 @@ impl Session {
         let Some(raw) = state.raw.as_ref() else {
             return Some(new_repr.to_string());
         };
-        let hint = crate::schema::hints_edit::resolve_edit_hint(raw, path);
+        let hint = crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path));
         let crate::schema::EditHint::Bounded {
             minimum,
             maximum,

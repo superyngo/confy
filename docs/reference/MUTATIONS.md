@@ -43,6 +43,8 @@ Notes:
   reads them (`model/toml_parse.rs`), but writes the segment in the way quoted (`["0e0"]`, `[0."0"]`)
   for the tools that do not. A key it reads (`8080`, `[1.5]`) stays bare, and
   a rename typed as `0e0` is quoted the same way.
+- **JSON may have a key twice**, so such a file opens and every row in it can be edited. An edit that
+  would add one more is a collision (`validate_semantics`); Overwrite replaces all members of that key.
 - **Collision** is decided on the inserted leaf's *exact full path*: dotted siblings sharing only a
   prefix (`a.x` beside `a.y`) merge; an identical full key clashes.
 - **Position is clamped, not rejected, for a table destination**: an entry whose index points past

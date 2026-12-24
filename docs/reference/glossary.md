@@ -67,7 +67,9 @@ _Avoid_: —
 **Path**:
 The canonical address of a **Node** from the **Root**, represented as a sequence of segments
 (`Path = Vec<Seg>`). A segment (`Seg`) is either a decoded key (`Seg::Key`) within a table/object or a
-0-based integer index (`Seg::Index`) within an array/sequence. The **empty path** (`[]`) addresses the
+0-based integer index (`Seg::Index`) within an array/sequence. An index also addresses a standalone
+comment, and a JSON member whose key was there before in its object; `NodeTree::key_path` gives the
+path by name, as a schema needs it. The **empty path** (`[]`) addresses the
 **Root**.
 _Avoid_: —
 

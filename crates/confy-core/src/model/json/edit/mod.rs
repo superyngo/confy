@@ -28,31 +28,47 @@ use crate::model::json::project::{trailing_comment_of_node, walk, Target};
 use crate::model::json::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::model::node::Seg;
 
-/// Backstop after a splice: re-parse and reject duplicate object keys (Collision)
-/// or structural breakage (Illegal). Mirrors cst_edit's DOM check.
+/// Backstop after a splice: re-parse and reject structural breakage (Illegal) or
+/// an object key that `before` did not repeat as often (Collision). JSON allows
+/// a repeated key, so a file may have some; an edit may not add one.
 ///
 /// Returns the re-parsed **immutable** tree and its serialization. The mutation
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
 /// one anyway, and this re-parse already produces exactly that — so the caller
 /// commits these instead of repeating the serialize + parse.
-fn validate_semantics(text: String) -> Result<(SyntaxNode, String), MutateError> {
+fn validate_semantics(
+    before: &SyntaxNode,
+    text: String,
+) -> Result<(SyntaxNode, String), MutateError> {
     let green = crate::model::json::parse::parse(&text).map_err(MutateError::Illegal)?;
     let reparsed = SyntaxNode::new_root(green);
-    for obj in reparsed
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::OBJECT)
-    {
-        let mut seen = std::collections::HashSet::new();
-        for member in obj.children().filter(|n| n.kind() == SyntaxKind::MEMBER) {
-            if let Some(key) = member.children().find(|n| n.kind() == SyntaxKind::KEY) {
-                let name = key.text().to_string();
-                if !seen.insert(name.clone()) {
-                    return Err(MutateError::Collision(name.trim_matches('"').to_string()));
-                }
+    let after = repeated_keys(&reparsed);
+    if !after.is_empty() {
+        let before = repeated_keys(before);
+        for (key, n) in after {
+            if n > before.get(&key).copied().unwrap_or(0) {
+                return Err(MutateError::Collision(key));
             }
         }
     }
     Ok((reparsed, text))
+}
+
+/// Per key, how many members come after another one of that key in their object.
+fn repeated_keys(root: &SyntaxNode) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for obj in root
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::OBJECT)
+    {
+        let mut seen = std::collections::HashSet::new();
+        for key in existing_object_keys(&obj) {
+            if !seen.insert(key.clone()) {
+                *out.entry(key).or_insert(0) += 1;
+            }
+        }
+    }
+    out
 }
 
 // ── Per-variant stubs (filled in by later tasks) ────────────────────────────
@@ -64,8 +80,12 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
     let tree = syntax.clone_for_update();
     match m {
         Mutation::Replace { path, fragment } => replace(&tree, &path, &fragment)?,
-        Mutation::Delete { path } => return validate_semantics(delete_many(syntax, &[path])?),
-        Mutation::DeleteMany { paths } => return validate_semantics(delete_many(syntax, &paths)?),
+        Mutation::Delete { path } => {
+            return validate_semantics(syntax, delete_many(syntax, &[path])?)
+        }
+        Mutation::DeleteMany { paths } => {
+            return validate_semantics(syntax, delete_many(syntax, &paths)?)
+        }
         Mutation::Insert {
             target,
             fragment,
@@ -87,7 +107,10 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
             target,
             on_collision,
         } => {
-            return validate_semantics(move_nodes(syntax, &sources, &target, on_collision)?);
+            return validate_semantics(
+                syntax,
+                move_nodes(syntax, &sources, &target, on_collision)?,
+            );
         }
         Mutation::ConvertKind { path, target } => convert_kind(&tree, &path, target)?,
         Mutation::SetTrailingComment { path, comment } => {
@@ -95,7 +118,7 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
         }
         Mutation::SetTrailingBlankLines { path, n } => set_trailing_blank_lines(&tree, &path, n)?,
     }
-    validate_semantics(tree.to_string())
+    validate_semantics(syntax, tree.to_string())
 }
 
 #[cfg(test)]

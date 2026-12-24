@@ -320,6 +320,7 @@ fn walk_container_tokens(
     idx: &mut JsonIndex,
     is_root: bool,
 ) {
+    let mut names = std::collections::HashSet::new();
     // Comment accumulator for consecutive `//` lines.
     let mut lines: Vec<String> = Vec::new();
     let mut first_tok: Option<SyntaxToken> = None;
@@ -431,7 +432,13 @@ fn walk_container_tokens(
                     // given. `None` by contract — see `Node.key_literal`.
                     let key_literal_text: Option<String> = None;
                     let mut path = parent_path.to_vec();
-                    path.push(Seg::Key(name.clone()));
+                    // JSON may have a key twice. A name can stand for one row
+                    // only, so the later ones go by position, as comments do.
+                    path.push(if names.insert(name.clone()) {
+                        Seg::Key(name.clone())
+                    } else {
+                        Seg::Index(out.len())
+                    });
                     let value_node = node.children().find(|c| c.kind() == SyntaxKind::VALUE);
                     let member_node = node.clone(); // MEMBER node — trailing comment is after it
                     let child = match value_node {
