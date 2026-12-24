@@ -79,6 +79,24 @@ pub(crate) fn owns_line_tail(text: &str, at: usize, comment_starts: &[&str]) -> 
     tail.is_empty() || comment_starts.iter().any(|c| tail.starts_with(c))
 }
 
+/// Where the line that `at` is on ends, for a comment written from `at` up to
+/// there. Refused when anything but a `marker` comment is in between: the new
+/// comment would take its place.
+pub(crate) fn comment_slot_end(
+    text: &str,
+    at: usize,
+    marker: &str,
+) -> Result<usize, crate::model::document::MutateError> {
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let tail = text[at..end].trim();
+    if tail.is_empty() || tail.starts_with(marker) {
+        return Ok(end);
+    }
+    Err(crate::model::document::MutateError::Illegal(format!(
+        "no room for a `{marker}` comment: more follows on the same line"
+    )))
+}
+
 /// How many blank lines follow the anchor `end` (a maximal run of lines that
 /// are empty or whitespace-only). `end` must be a line boundary — the offset
 /// just past a node's terminating newline.

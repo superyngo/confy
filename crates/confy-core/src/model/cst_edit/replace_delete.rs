@@ -570,10 +570,7 @@ pub(crate) fn set_trailing_comment(
     if after_ws.starts_with(',') {
         cut_start += (rest.len() - after_ws.len()) + 1;
     }
-    let cut_end = full[cut_start..]
-        .find('\n')
-        .map(|i| cut_start + i)
-        .unwrap_or(full.len());
+    let cut_end = crate::model::blank_lines::comment_slot_end(&full, cut_start, "#")?;
     let tail = match comment {
         Some(c) => format!("  {}", c.trim()),
         None => String::new(),

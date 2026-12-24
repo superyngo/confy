@@ -131,7 +131,8 @@ pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
 }
 
 /// The child range a member or array element at `node_idx` occupies: the node, its
-/// comma, and the newline + indent before it. Its trailing comment is not included
+/// comma, and the newline + indent before it, unless something else stays on its
+/// line. Its trailing comment is not included
 /// (see [`past_trailing_comment`]). The third value is the comma that ends up
 /// last when a comment, which stays, is between it and the range.
 fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usize>) {
@@ -203,7 +204,23 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usi
     // --- Backward scan: swallow the leading newline + indent (multiline containers). ---
     // Only for multiline: if the token immediately before `start` is WHITESPACE (indent)
     // and before that is a NEWLINE, absorb them.
-    if start > 0 {
+    let after = past_trailing_comment(children, end);
+    let next = children[after..]
+        .iter()
+        .map(|e| e.kind())
+        .find(|k| *k != SyntaxKind::WHITESPACE);
+    let line_stays = match next {
+        None | Some(SyntaxKind::NEWLINE) => false,
+        // The bracket may join the line above, but not a `//` comment there.
+        Some(SyntaxKind::R_BRACE | SyntaxKind::R_BRACK) => children[..start]
+            .iter()
+            .rev()
+            .map(|e| e.kind())
+            .find(|k| !matches!(k, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE))
+            .is_some_and(|k| k == SyntaxKind::LINE_COMMENT),
+        Some(_) => true,
+    };
+    if start > 0 && !line_stays {
         let prev = start - 1;
         match &children[prev] {
             rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::WHITESPACE => {

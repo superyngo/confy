@@ -258,10 +258,7 @@ pub(super) fn set_trailing_comment(
 ) -> Result<(), MutateError> {
     let cut_start = member_line_end(tree, path)?;
     let full = tree.to_string();
-    let cut_end = full[cut_start..]
-        .find('\n')
-        .map(|i| cut_start + i)
-        .unwrap_or(full.len());
+    let cut_end = crate::model::blank_lines::comment_slot_end(&full, cut_start, "//")?;
     let tail = match comment {
         Some(c) => format!("  {}", c.trim()),
         None => String::new(),
