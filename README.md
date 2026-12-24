@@ -48,7 +48,7 @@ silently** — same y/n confirmation, or `--yes`. A conversion **aborts and writ
 holds something the target can't represent (`null` → TOML, a list root → TOML, an empty list or bare
 value root → YAML, or a YAML opaque node → any target). Values stay exact, down to every digit of a
 number; the few that cannot (a date or `inf` in JSON, an integer beyond 64 bits in TOML) become strings
-and are on the warning list, as are comments the target has no place for.
+and are on the warning list. A comment with no place in the target goes on a line above.
 **The source file is never modified.** The same flow is available inside the TUI via `C`, from
 any row.
 
