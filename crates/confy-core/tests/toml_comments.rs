@@ -925,3 +925,16 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
         failures[..failures.len().min(12)].join("\n=========\n")
     );
 }
+
+#[test]
+fn keys_and_a_section_do_not_go_into_a_table_together() {
+    // It hung, or crashed.
+    let src = "[p.q]\nk = 1\n[p.q.s]\nx = 1\n";
+    for text in ["a = 1\n[t]\nb = 2\n", "a.b.c = 1\n[t]\n"] {
+        for (parent, index) in [("p/q", 0), ("p/q", 2), ("p", 1)] {
+            assert!(insert(src, parent, index, text).is_err(), "{parent} {text}");
+        }
+        let at_the_top = insert(src, "", 0, text).unwrap();
+        assert!(at_the_top.starts_with(text), "{at_the_top}");
+    }
+}

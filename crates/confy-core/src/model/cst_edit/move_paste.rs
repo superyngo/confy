@@ -192,6 +192,13 @@ fn insert_with(
             ));
         }
         if !target.parent.is_empty() {
+            // The rows go in at one place, but these belong in two: the entries
+            // before the table's sub-tables, the sections after them.
+            if frag.children().next().map(|n| n.kind()) == Some(SyntaxKind::ENTRY) {
+                return Err(MutateError::Illegal(
+                    "keys followed by a [table] cannot be inserted here together — insert them one after the other".into(),
+                ));
+            }
             let prefix: Vec<String> = target
                 .parent
                 .iter()
