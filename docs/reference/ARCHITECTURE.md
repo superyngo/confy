@@ -370,8 +370,10 @@ crates/confy-tui/src/    ratatui TUI + CLI; depends on confy-core, `pub use conf
     type_filter.rs thin re-export of confy_core::session::type_filter
     editor.rs      $EDITOR integration (external edit for nested array/table)
     schema_io.rs   host-side schema-source resolution: a local hint resolves against the open
-                   file's directory; a URL hint fetches over a blocking HTTP client (the one
-                   networking capability the schema feature adds to this crate)
+                   file's directory (a regular file, at most 10 MB); a URL hint fetches over a
+                   blocking HTTP client (the one networking capability the schema feature adds
+                   to this crate). `SchemaLoader` runs both on a thread, so the event loop keeps
+                   drawing and taking keys; a failure is reported once per source
     ui.rs          ratatui rendering: title bar + NAME/TYPE/VALUE column header + tree Table;
                    popup rendering itself was split out into the overlay_*.rs siblings below
                    (Task 10, 2026-08-11 audit remediation — pure code motion)

@@ -1,5 +1,5 @@
 use confy_core::schema::SchemaSource;
-use confy_tui::tui::schema_io::resolve_schema_source;
+use confy_tui::tui::schema_io::{resolve_schema_source, SchemaLoader};
 use std::fs;
 
 #[test]
@@ -108,4 +108,64 @@ fn url_schema_source_malformed_json_body_does_not_panic() {
     let source = SchemaSource::Url(url);
     let result = resolve_schema_source(&source, std::env::temp_dir().as_path());
     assert_eq!(result, Ok(body.to_string()));
+}
+
+#[test]
+fn a_local_schema_is_a_regular_file_of_at_most_10_mb() {
+    let dir = std::env::temp_dir().join("confy_schema_io_test_limit");
+    fs::create_dir_all(dir.join("folder")).unwrap();
+    let limit = 10 * 1024 * 1024;
+    fs::write(dir.join("fits.json"), " ".repeat(limit)).unwrap();
+    fs::write(dir.join("big.json"), " ".repeat(limit + 1)).unwrap();
+    let load = |p: &str| resolve_schema_source(&SchemaSource::Local(p.into()), &dir);
+    assert_eq!(load("fits.json").map(|t| t.len()), Ok(limit));
+    assert!(load("big.json").unwrap_err().contains("larger than 10 MB"));
+    assert!(load("folder").unwrap_err().contains("not a regular file"));
+    #[cfg(unix)]
+    assert!(load("/dev/zero")
+        .unwrap_err()
+        .contains("not a regular file"));
+    fs::remove_dir_all(&dir).ok();
+}
+
+/// Accepts connections, never answers, and counts them.
+fn spawn_silent_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        let mut open = Vec::new();
+        for stream in listener.incoming() {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            open.push(stream);
+        }
+    });
+    (format!("http://127.0.0.1:{port}/schema.json"), count)
+}
+
+#[test]
+fn a_loader_does_not_wait_and_drops_a_source_that_was_replaced() {
+    let (url, requests) = spawn_silent_server();
+    let dir = std::env::temp_dir();
+    let began = std::time::Instant::now();
+    let mut loader = SchemaLoader::default();
+    for _ in 0..3 {
+        loader.start(SchemaSource::Url(url.clone()), &dir);
+    }
+    assert!(loader.is_loading() && loader.finished().is_none());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let next = SchemaSource::Url(spawn_one_shot_http_server(http_ok("{}")));
+    loader.start(next.clone(), &dir);
+    let loaded = loop {
+        if let Some(loaded) = loader.finished() {
+            break loaded;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(loaded, (next, Ok("{}".to_string())));
+    assert!(!loader.is_loading());
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
 }

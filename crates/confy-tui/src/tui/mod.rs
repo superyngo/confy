@@ -67,21 +67,8 @@ pub fn run(
                 });
         }
     }
-    let open_file_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    if let Some(source) = app.session.detect_and_request_schema() {
-        let text = crate::tui::schema_io::resolve_schema_source(&source, open_file_dir);
-        let load_error = text.clone().err();
-        app.session.apply_schema_text(source, text);
-        if let Some(err) = load_error {
-            app.session
-                .dispatch(confy_core::session::Intent::SetHostNotice {
-                    key: "tui.host.schema-load-error".to_string(),
-                    args: vec![err],
-                    source: confy_core::session::notice::NoticeSource::HostTui,
-                });
-        }
-        app.rebuild_rows();
-    }
+    // Loaded by the event loop, in the background.
+    app.session.pending_schema_fetch = app.session.detect_and_request_schema();
 
     // Restore the terminal even if the event loop panics, so a crash never
     // leaves the user's shell stuck in raw mode / the alternate screen.
@@ -150,36 +137,59 @@ fn with_editor_screen(
     full_redraw(terminal)
 }
 
+/// Load the schema the document asks for, and apply one that has arrived. A
+/// mutation may have changed the in-document hint (edited `$schema` / modeline /
+/// `#:schema` comment): `Session` recomputes it after every mutation and stages
+/// it in `pending_schema_fetch`, also to retry one that failed. `reported` is
+/// the source whose failure the user has been told about.
+fn update_schema(
+    app: &mut app::App,
+    loader: &mut schema_io::SchemaLoader,
+    reported: &mut Option<confy_core::schema::SchemaSource>,
+) {
+    if let Some(source) = app.session.pending_schema_fetch.take() {
+        let open_file_dir = app
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .unwrap_or_else(|| Path::new("."));
+        loader.start(source, open_file_dir);
+    }
+    let Some((source, text)) = loader.finished() else {
+        return;
+    };
+    // The hint may be gone by now.
+    if app.session.detect_and_request_schema().as_ref() != Some(&source) {
+        return;
+    }
+    let load_error = text.as_ref().err().cloned();
+    app.session.apply_schema_text(source.clone(), text);
+    match load_error {
+        None => *reported = None,
+        Some(err) if reported.as_ref() != Some(&source) => {
+            app.session
+                .dispatch(confy_core::session::Intent::SetHostNotice {
+                    key: "tui.host.schema-load-error".to_string(),
+                    args: vec![err],
+                    source: confy_core::session::notice::NoticeSource::HostTui,
+                });
+            *reported = Some(source);
+        }
+        Some(_) => {}
+    }
+    app.rebuild_rows();
+}
+
 fn run_event_loop(
     terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
     app: &mut app::App,
 ) -> Result<()> {
     use crossterm::event::{self, Event, KeyEventKind};
     let mut should_quit = false;
+    let mut schema_loader = schema_io::SchemaLoader::default();
+    let mut reported = None;
     while !should_quit {
-        // A mutation may have changed the in-document schema hint (edited
-        // `$schema` / modeline / `#:schema` comment) — `Session` recomputes
-        // this after every mutation (dedup included) and stages the result
-        // here; resolve it the same way the initial open does (§ schema).
-        if let Some(source) = app.session.pending_schema_fetch.take() {
-            let open_file_dir = app
-                .source_path
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or_else(|| Path::new("."));
-            let text = crate::tui::schema_io::resolve_schema_source(&source, open_file_dir);
-            let load_error = text.clone().err();
-            app.session.apply_schema_text(source, text);
-            if let Some(err) = load_error {
-                app.session
-                    .dispatch(confy_core::session::Intent::SetHostNotice {
-                        key: "tui.host.schema-load-error".to_string(),
-                        args: vec![err],
-                        source: confy_core::session::notice::NoticeSource::HostTui,
-                    });
-            }
-            app.rebuild_rows();
-        }
+        update_schema(app, &mut schema_loader, &mut reported);
         // Keep the inline editor's horizontal viewport in sync with the cursor at
         // the current terminal width before drawing.
         if let crate::tui::state::Mode::Edit(ref e) = app.session.mode {
@@ -192,6 +202,10 @@ fn run_event_loop(
             app.edit_clamp_scroll(w);
         }
         terminal.draw(|f| ui::draw(f, app))?;
+        // Only while a schema loads does the loop wake up without a key.
+        if schema_loader.is_loading() && !event::poll(std::time::Duration::from_millis(100))? {
+            continue;
+        }
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
                 continue;
@@ -729,4 +743,63 @@ fn run_event_loop(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use confy_core::schema::SchemaSource;
+
+    fn app(dir: &Path, text: &str) -> app::App {
+        let doc = crate::model::document::DocFormat::Toml;
+        let path = dir.join("f.toml");
+        std::fs::write(&path, text).unwrap();
+        let mut app = app::App::new(crate::load_document(&path, doc).unwrap().doc);
+        app.source_path = Some(path);
+        app.session.pending_schema_fetch = app.session.detect_and_request_schema();
+        app
+    }
+
+    fn settle(
+        app: &mut app::App,
+        loader: &mut schema_io::SchemaLoader,
+        reported: &mut Option<SchemaSource>,
+    ) {
+        update_schema(app, loader, reported);
+        while loader.is_loading() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            update_schema(app, loader, reported);
+        }
+    }
+
+    #[test]
+    fn a_schema_loads_in_the_background_and_a_failure_is_told_once() {
+        let dir = std::env::temp_dir().join(format!("confy_schema_bg_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = app(&dir, "#:schema ./s.json\na = 1\n");
+        let (mut loader, mut reported) = (schema_io::SchemaLoader::default(), None);
+
+        settle(&mut app, &mut loader, &mut reported);
+        assert!(app.session.notice.take().is_some());
+        // What an edit does after a failure.
+        app.session.pending_schema_fetch = app.session.detect_and_request_schema();
+        settle(&mut app, &mut loader, &mut reported);
+        assert!(app.session.notice.is_none());
+
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"a":{"type":"string"}}}"#,
+        )
+        .unwrap();
+        app.session.pending_schema_fetch = app.session.detect_and_request_schema();
+        settle(&mut app, &mut loader, &mut reported);
+        assert!(app.rows.iter().any(|r| r.violations.is_some()));
+
+        // A hint that went away while its schema loaded.
+        let mut app = self::app(&dir, "a = 1\n");
+        loader.start(SchemaSource::Local("./s.json".into()), &dir);
+        settle(&mut app, &mut loader, &mut reported);
+        assert!(app.session.schema.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
