@@ -3,7 +3,10 @@
 //! commit through it — split out of `session.rs` (Task 15, 2026-08-11 audit
 //! remediation).
 
-use crate::model::document::{ConfigDocument, MutateError, Mutation, OnCollision, Target};
+use crate::model::block_splice::{splice_spans, without_added_break};
+use crate::model::document::{
+    ConfigDocument, DocFormat, MutateError, Mutation, OnCollision, Target,
+};
 use crate::model::node::{Format, NodeKind, Path, ScalarType, Seg};
 use crate::session::notice::Notice;
 use crate::session::state::{EditField, EditState, Mode, PendingCommit, PromptKind};
@@ -771,15 +774,28 @@ impl Session {
             ));
             return;
         }
-        let new_text = crate::model::block_splice::splice_spans(&doc.serialize(), &spans, &text);
+        let full = doc.serialize();
+        let whole = |buffer: &str| {
+            let buffer = doc.fit_block_text(&path, buffer);
+            Mutation::Replace {
+                path: Vec::new(),
+                fragment: splice_spans(&full, &spans, &buffer),
+            }
+        };
+        let trimmed = without_added_break(&full, &spans, &text);
+        let first = whole(trimmed.unwrap_or(&text));
+        // In TOML and JSON a comment typed last needs its line break. A YAML
+        // collection that spans lines is read-only, so there it is refused.
+        let second = (trimmed.is_some() && doc.format() != DocFormat::Yaml).then(|| whole(&text));
         let anchor = spans[0].0;
         let Some(doc) = self.doc.as_mut() else {
             return;
         };
-        match doc.apply(Mutation::Replace {
-            path: Vec::new(),
-            fragment: new_text,
-        }) {
+        let result = match (doc.apply(first), second) {
+            (Err(_), Some(as_typed)) => doc.apply(as_typed),
+            (result, _) => result,
+        };
+        match result {
             // `touched: None` = always revalidate the schema in full. The
             // one-path fast skip is unsound for a commit that can add or
             // rename arbitrary paths, and a missed soft Violation is a feature

@@ -58,7 +58,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
     cuts.rs        the text half of a batch delete: remove a set of byte ranges in one pass
     block_splice.rs splice_spans: the format-agnostic multi-span text splice a **Block** commit
                    runs — later spans cut in reverse document order, the replacement text
-                   inserted at the first, then committed as one `Replace { path: [] }`
+                   inserted at the first, then committed as one `Replace { path: [] }`;
+                   without_added_break takes off the line break an editor added
     kind_label.rs  align_options: the one `"<name>  <sample>"` picker-label format, name column
                    padded in display cells (unicode-width, so a translated CJK name still lines
                    up). Used by all three backends' kind_options AND the datetime type picker

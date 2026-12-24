@@ -7,7 +7,7 @@
 
 mod block;
 mod convert;
-mod flow;
+pub(crate) mod flow;
 mod mutations;
 mod resolve;
 mod rows;

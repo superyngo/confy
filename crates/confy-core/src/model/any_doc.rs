@@ -108,6 +108,9 @@ impl ConfigDocument for AnyDocument {
     fn node_text_spans(&self, path: &[Seg]) -> Vec<(usize, usize)> {
         delegate!(self, d => d.node_text_spans(path))
     }
+    fn fit_block_text(&self, path: &[Seg], buffer: &str) -> String {
+        delegate!(self, d => d.fit_block_text(path, buffer))
+    }
     fn scalar_fragment(&self, key: Option<&str>, value: &str) -> String {
         delegate!(self, d => d.scalar_fragment(key, value))
     }

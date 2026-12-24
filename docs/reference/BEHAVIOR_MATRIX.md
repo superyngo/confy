@@ -165,6 +165,13 @@ with it), and the error travels on the notice channel, never inside the buffer
 (`core.block.invalid` / `core.block.empty`, both `Warn`). An **empty** buffer is refused rather
 than read as a deletion — `d` is the delete gesture.
 
+A Block that does not end its line (an item of a one-line collection) gets its text back **without
+the line break an editor adds** at the end of its file (`block_splice::without_added_break`), so
+`3⏎` typed over `1` gives `[3, 2]`. TOML and JSON keep the break when the text needs it, after a
+comment; a YAML collection over several lines is read-only, so there such a comment is refused. A
+YAML `x: y` typed over an item of a one-line list gets braces, `[{x: y}, 2]`
+(`flow::fit_block_text`), and commas still separate items.
+
 A Block is **not truncated to a container**: a multi-span Node (a scattered `[T/S]`, a `[T/D]`
 dotted table) hands over all of its spans joined, and the commit consolidates them at the first.
 

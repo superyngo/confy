@@ -90,6 +90,14 @@ pub trait ConfigDocument: Sized {
         Vec::new()
     }
 
+    /// `buffer`, about to be written over the Block at `path`, in the form that
+    /// place needs. Only YAML changes anything: a `k: v` in a one-line list gets
+    /// its braces.
+    fn fit_block_text(&self, path: &[crate::model::node::Seg], buffer: &str) -> String {
+        let _ = path;
+        buffer.to_string()
+    }
+
     /// Wrap a value repr (and optional key) into a one-node fragment in this
     /// format, suitable for `Replace`/`Insert` from the inline editor and
     /// `nudge`: `key = value` (TOML) / `"key": value` (JSON). With `key: None`

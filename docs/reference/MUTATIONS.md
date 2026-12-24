@@ -191,7 +191,8 @@ block form anyway.
 such a key or value double-quoted (`flow::flow_scalar`; also with any `?`, which PyYAML does not read
 there), so `alice, bob` moved or typed into `[1]` is one item. A real `[a, b]` or `{a: 1}` stays a
 collection, and a `k: v` row that lands in a list becomes the one-key map `{k: v}`, typed over an item
-or inserted. What would still be several items (`'a', 'b'`, `*x, y`) is refused (`flow::one_item`): the
+or inserted. A Block edit (`e` / `E`) adds only those braces, never quotes: its text is document text,
+where `3, 4` is two items. What would still be several items (`'a', 'b'`, `*x, y`) is refused (`flow::one_item`): the
 reparse cannot tell, since the split text is valid too. An empty block scalar (`k: >-`) is refused as
 well: it needs lines of its own. The `K` switch block → flow quotes nothing; it
 refuses such a key or value.

@@ -27,9 +27,41 @@ pub(crate) fn splice_spans(text: &str, spans: &[(usize, usize)], replacement: &s
     out
 }
 
+/// `buffer` without the line break an editor adds at the end of its file, or
+/// `None` when that break belongs to the node: its span ends with one, or ends
+/// the document. Text that goes on after the span on the same line leaves no
+/// room for any break; at the end of a line only the added one goes, so blank
+/// lines typed before it stay.
+pub(crate) fn without_added_break<'a>(
+    text: &str,
+    spans: &[(usize, usize)],
+    buffer: &'a str,
+) -> Option<&'a str> {
+    let &(a, b) = spans.iter().min()?;
+    if text[a..b].ends_with('\n') || b == text.len() {
+        return None;
+    }
+    let one = buffer.strip_suffix('\n')?;
+    if text[b..].starts_with(['\r', '\n']) {
+        return Some(one.strip_suffix('\r').unwrap_or(one));
+    }
+    Some(one.trim_end_matches(['\r', '\n']))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::splice_spans;
+    use super::{splice_spans, without_added_break};
+
+    #[test]
+    fn only_a_break_the_node_did_not_have_is_taken_off() {
+        let cut = |text, span, buffer| without_added_break(text, &[span], buffer);
+        assert_eq!(cut("[1, 2]\n", (1, 2), "3\n\n"), Some("3"));
+        assert_eq!(cut("[1, 2]\n", (1, 2), "3"), None);
+        assert_eq!(cut("- a: 1\n", (2, 6), "a: 3\r\n"), Some("a: 3"));
+        assert_eq!(cut("- a: 1\n", (2, 6), "a: 3\n\n"), Some("a: 3\n"));
+        assert_eq!(cut("a: 1\nb: 2\n", (0, 5), "a: 3\n"), None);
+        assert_eq!(cut("a: 1", (0, 4), "a: 3\n"), None);
+    }
 
     #[test]
     fn single_span_is_replaced_in_place() {

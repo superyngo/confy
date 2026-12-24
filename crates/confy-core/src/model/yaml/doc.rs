@@ -74,6 +74,10 @@ impl ConfigDocument for YamlDocument {
         crate::model::yaml::edit::spans::node_text_spans(&self.syntax, path)
     }
 
+    fn fit_block_text(&self, path: &[Seg], buffer: &str) -> String {
+        crate::model::yaml::edit::flow::fit_block_text(&self.syntax, path, buffer)
+    }
+
     fn kind_options(&self, path: &[Seg]) -> Vec<(String, KindTarget)> {
         kind_options(&self.project(), path)
     }

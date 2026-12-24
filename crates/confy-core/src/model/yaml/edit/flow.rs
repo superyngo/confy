@@ -4,8 +4,11 @@
 
 use super::block::{commit_reparse, entry_key_text, item_key_name, key_colon};
 use super::convert::encode_double;
+use super::resolve::resolve_in;
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
+use crate::model::node::Seg;
 use crate::model::yaml::parse::lex;
+use crate::model::yaml::project::{walk, Target};
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
 /// `true` if `node` sits inside an inline flow collection (so block-producing
@@ -407,6 +410,47 @@ pub(crate) fn replace_flow_seq_element(
         .ok_or(MutateError::NotFound)?;
     let new_doc = format!("{}{}{}", &full[..start], elem, &full[end..]);
     commit_reparse(tree, &new_doc, MutateError::Illegal)
+}
+
+/// `buffer`, about to be written over the Block at `path`. In place of a
+/// FLOW_SEQ element, each `k: v` in it gets the braces a one-key map needs here;
+/// commas in the buffer keep separating items. Anywhere else it stays as it is.
+pub(crate) fn fit_block_text(tree: &SyntaxNode, path: &[Seg], buffer: &str) -> String {
+    let (_, idx) = walk(tree, "");
+    let in_flow_seq = matches!(path.last(), Some(Seg::Index(_)))
+        && matches!(
+            resolve_in(&idx, path),
+            Some(Target::Element(n)) if matches!(n.kind(), SyntaxKind::FLOW_MAP | SyntaxKind::FLOW_SEQ)
+        );
+    if !in_flow_seq || buffer.contains('\n') {
+        return buffer.to_string();
+    }
+    let mut items = vec![String::new()];
+    let mut depth = 0usize;
+    // Lexed behind a bracket, so that `,` and `]` are marks and not text.
+    for (kind, text) in lex(&format!("[{buffer}\n")).into_iter().skip(1) {
+        match kind {
+            SyntaxKind::L_BRACK | SyntaxKind::L_BRACE => depth += 1,
+            SyntaxKind::R_BRACK | SyntaxKind::R_BRACE => depth = depth.saturating_sub(1),
+            SyntaxKind::COMMENT => return buffer.to_string(),
+            SyntaxKind::COMMA if depth == 0 => {
+                items.push(String::new());
+                continue;
+            }
+            SyntaxKind::NEWLINE => continue,
+            _ => {}
+        }
+        items.last_mut().expect("starts with one").push_str(&text);
+    }
+    let fit = |item: &String| {
+        let row = item.trim();
+        if row_colon(row).is_none() {
+            return item.clone();
+        }
+        let lead = &item[..item.len() - item.trim_start().len()];
+        format!("{lead}{{{row}}}")
+    };
+    items.iter().map(fit).collect::<Vec<_>>().join(",")
 }
 
 /// Insert a new member/element into a flow collection at `target`.
