@@ -1,4 +1,4 @@
-//! The check for keys defined twice, run on every edited document: the parser
+//! The check for keys defined twice, run on every opened or edited document: the parser
 //! looks at syntax only, so a repeated `[a]` parses clean. taplo's own check copies
 //! a table's whole key map for every key it adds, which made each edit of a table
 //! with thousands of keys take a second.
@@ -7,6 +7,7 @@ use crate::model::cst_project::{header_path, key_segments};
 use crate::model::document::MutateError;
 use crate::model::node::Seg;
 use std::collections::HashMap;
+use taplo::rowan::TextRange;
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 
 /// What a key stands for, by the way it came to be.
@@ -105,7 +106,11 @@ impl Keys {
         };
         for key in path {
             at = match self.0[at].children.get(&key) {
-                Some(&id) if matches!(self.0[id].kind, Kind::Dotted | Kind::Implied) => id,
+                Some(&id) if matches!(self.0[id].kind, Kind::Dotted | Kind::Implied) => {
+                    // A later `[a]` may not open it any more.
+                    self.0[id].kind = Kind::Dotted;
+                    id
+                }
                 Some(_) => return Err(MutateError::Collision(key)),
                 None => self.add_child(at, key, Kind::Dotted),
             };
@@ -149,14 +154,17 @@ fn check_value(value: &SyntaxNode) -> Result<(), MutateError> {
     items.into_iter().try_for_each(|v| check_value(&v))
 }
 
-/// Refuse a document that defines a key twice or adds to a value that is closed.
-pub(crate) fn check_keys(syntax: &SyntaxNode) -> Result<(), MutateError> {
+/// Refuse a document that defines a key twice or adds to a value that is closed. The
+/// range is that of the line at fault.
+pub(crate) fn check_keys(syntax: &SyntaxNode) -> Result<(), (MutateError, TextRange)> {
     let mut doc = Keys::default();
     let mut at = doc.add(Kind::Table);
     for n in syntax.children() {
         match n.kind() {
-            SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER => at = doc.open(&n)?,
-            SyntaxKind::ENTRY => doc.define(at, &n)?,
+            SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER => {
+                at = doc.open(&n).map_err(|e| (e, n.text_range()))?;
+            }
+            SyntaxKind::ENTRY => doc.define(at, &n).map_err(|e| (e, n.text_range()))?,
             _ => {}
         }
     }
@@ -170,7 +178,7 @@ mod tests {
     fn verdict(src: &str) -> Result<(), String> {
         let parse = taplo::parser::parse(src);
         assert!(parse.errors.is_empty(), "{src}");
-        check_keys(&parse.into_syntax()).map_err(|e| e.to_string())
+        check_keys(&parse.into_syntax()).map_err(|(e, _)| e.to_string())
     }
 
     fn taplo_verdict(src: &str) -> Result<(), String> {
@@ -188,6 +196,7 @@ mod tests {
             "[[a]]\n[a.b]\nx = 1\nx = 2\n",
             "a = [[{ x = 1, x = 2 }]]\n",
             "[a.b]\n[a]\n[a]\n",
+            "[a.b.c]\n[a]\nb.d = 1\n[a.b]\n",
         ] {
             assert_eq!(taplo_verdict(src), Ok(()), "{src}");
             assert!(verdict(src).is_err(), "{src}");

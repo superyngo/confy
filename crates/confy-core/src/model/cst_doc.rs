@@ -316,6 +316,22 @@ pub(crate) fn fragment_trailing_comment(fragment: &str) -> Option<String> {
         .and_then(|n| n.trailing_comment.clone())
 }
 
+/// Parse a whole document, refusing what other TOML readers refuse too: a key
+/// defined twice is not an error of syntax.
+fn parse_file(text: &str) -> Result<SyntaxNode, String> {
+    if crate::model::bracket_depth_exceeds(text) {
+        return Err(crate::model::nesting_error());
+    }
+    let parse = crate::model::toml_parse::parse(text);
+    if let Some(e) = parse.errors.first() {
+        return Err(e.to_string());
+    }
+    let syntax = parse.into_syntax();
+    crate::model::cst_edit::check_keys::check_keys(&syntax)
+        .map_err(|(e, at)| format!("{e} ({at:?})"))?;
+    Ok(syntax)
+}
+
 impl CstDocument {
     /// Parse a document from in-memory text (no file system). The sole headless
     /// constructor: WASM/web hosts, the TUI loader, and the conversion reparse-net
@@ -326,17 +342,8 @@ impl CstDocument {
     // error, JSON's content-derived state on the sibling backend).
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(text: &str) -> Result<Self, crate::model::document::ParseError> {
-        if crate::model::bracket_depth_exceeds(text) {
-            return Err(crate::model::document::ParseError::Toml(
-                crate::model::nesting_error(),
-            ));
-        }
-        let parse = crate::model::toml_parse::parse(text);
-        if let Some(err) = parse.errors.first() {
-            return Err(crate::model::document::ParseError::Toml(err.to_string()));
-        }
         Ok(CstDocument {
-            syntax: parse.into_syntax(),
+            syntax: parse_file(text).map_err(crate::model::document::ParseError::Toml)?,
             original: text.to_string(),
             dirty: false,
             filename: String::new(),
@@ -364,14 +371,7 @@ impl CstDocument {
     /// Re-parse the document from a serialized snapshot string (undo/redo restore).
     /// Propagates a parse error rather than silently no-op'ing.
     pub fn replace_from_str(&mut self, s: &str) -> Result<(), MutateError> {
-        if crate::model::bracket_depth_exceeds(s) {
-            return Err(MutateError::Fragment(crate::model::nesting_error()));
-        }
-        let parse = crate::model::toml_parse::parse(s);
-        if let Some(e) = parse.errors.first() {
-            return Err(MutateError::Fragment(e.to_string()));
-        }
-        self.syntax = parse.into_syntax();
+        self.syntax = parse_file(s).map_err(MutateError::Fragment)?;
         self.dirty = s != self.original;
         Ok(())
     }
@@ -479,6 +479,26 @@ mod tests {
     #[test]
     fn from_str_rejects_invalid_toml() {
         assert!(CstDocument::from_str("this is = = not toml").is_err());
+    }
+
+    /// Valid by syntax alone, and refused by other TOML readers.
+    #[test]
+    fn from_str_rejects_keys_that_clash() {
+        for (src, why) in [
+            ("a = 1\na = 2\n", "key collision: a (6..11)"),
+            ("[a]\nx = 1\n[a]\n", "key collision: a (10..13)"),
+            ("[g.s]\nx = 1\n[[g]]\n", "expected array of tables (12..17)"),
+            ("a = { x = 1 }\n[a.b]\n", "expected table (14..19)"),
+        ] {
+            let Err(e) = CstDocument::from_str(src) else {
+                panic!("opened: {src}");
+            };
+            assert_eq!(e.to_string(), format!("parsing TOML: {why}"), "{src}");
+            let mut doc = cst_from_str("k = 1\n");
+            assert!(doc.replace_from_str(src).is_err(), "{src}");
+            assert_eq!(doc.serialize(), "k = 1\n");
+        }
+        assert!(CstDocument::from_str("[g.s]\n[g]\nx = 1\n[[g.t]]\n[[g.t]]\n").is_ok());
     }
 
     #[test]

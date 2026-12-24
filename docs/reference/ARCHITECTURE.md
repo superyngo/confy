@@ -84,7 +84,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    tree_nav.rs (shared projected-tree/CST-index navigation), escape.rs
                    (basic-string escape helpers), keys.rs (the one place a TOML key is
                    written, quoting what the parser would refuse), check_keys.rs (refuses a
-                   key defined twice, after every edit), spans.rs (node_text_spans: the byte ranges a
+                   key defined twice, on open and after every edit), spans.rs (node_text_spans: the byte ranges a
                    Node's Block owns — table/AoT member spans, EOL comment and trailing blank
                    run included, a preceding standalone Comment excluded)
     json/

@@ -109,7 +109,7 @@ const CASES: &[Case] = &[
     // ---- shape: a scattered table consolidates at its first span ----
     Case {
         name: "toml/scattered-table/consolidates",
-        src: "[a]\nk = 1\n[b]\nm = 2\n[a]\nj = 3\n",
+        src: "[a]\nk = 1\n[b]\nm = 2\n[a.s]\nj = 3\n",
         path: &["a"],
         buffer: "[a]\nk = 1\nj = 3\n",
         expect: Some("[a]\nk = 1\nj = 3\n[b]\nm = 2\n"),
@@ -121,7 +121,7 @@ const CASES: &[Case] = &[
     // caught by this one.
     Case {
         name: "toml/scattered-table/three-runs",
-        src: "[a]\nk = 1\n[b]\nm = 2\n[a]\nj = 3\n[c]\nq = 4\n[a]\nr = 5\n",
+        src: "[a]\nk = 1\n[b]\nm = 2\n[a.s]\nj = 3\n[c]\nq = 4\n[a.t]\nr = 5\n",
         path: &["a"],
         buffer: "[a]\nk = 1\nj = 3\nr = 5\n",
         expect: Some("[a]\nk = 1\nj = 3\nr = 5\n[b]\nm = 2\n[c]\nq = 4\n"),

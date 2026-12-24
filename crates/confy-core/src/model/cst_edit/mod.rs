@@ -17,7 +17,7 @@
 //! byte-perfect multiline-array element insert/delete spacing.
 
 mod aot_group;
-mod check_keys;
+pub(crate) mod check_keys;
 mod convert;
 mod dotted_table;
 pub(crate) mod escape;
@@ -156,7 +156,7 @@ fn finish(text: String) -> Result<(SyntaxNode, String), MutateError> {
         return Err(MutateError::Illegal(e.to_string()));
     }
     let syntax = parse.into_syntax();
-    check_keys(&syntax)?;
+    check_keys(&syntax).map_err(|(e, _)| e)?;
     Ok((syntax, text))
 }
 

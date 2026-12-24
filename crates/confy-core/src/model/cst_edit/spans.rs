@@ -200,8 +200,8 @@ mod tests {
     #[test]
     fn scattered_table_yields_one_span_per_run_in_document_order() {
         assert_eq!(
-            spans_of("[a]\nk = 1\n[b]\nm = 2\n[a]\nj = 3\n", &[key("a")]),
-            vec!["[a]\nk = 1\n", "[a]\nj = 3\n"]
+            spans_of("[a]\nk = 1\n[b]\nm = 2\n[a.c]\nj = 3\n", &[key("a")]),
+            vec!["[a]\nk = 1\n", "[a.c]\nj = 3\n"]
         );
     }
 
