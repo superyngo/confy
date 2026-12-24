@@ -459,6 +459,67 @@ fn a_key_never_lands_in_a_section_of_a_dotted_table() {
     );
 }
 
+/// `[a.h]` above `[a]`: the keys of `a` start at its own header.
+#[test]
+fn rows_put_into_a_table_below_its_own_sub_table_stay_in_it() {
+    let top = "[b]\nz = 3\n# about h\n[a.h]\nq = 1\n";
+    let src = format!("{top}# about a\n[a]\nx = 1\ny = 2\n[a.t]\nr = 1\n");
+    // The rows of `a`: `# about h`, `h`, `x`, `y`, `t`.
+    let keys = |body: &str| format!("{top}# about a\n[a]\n{body}[a.t]\nr = 1\n");
+    for (index, body) in [
+        (0, "n = 9\nx = 1\ny = 2\n"),
+        (1, "n = 9\nx = 1\ny = 2\n"),
+        (2, "n = 9\nx = 1\ny = 2\n"),
+        (3, "x = 1\nn = 9\ny = 2\n"),
+        (4, "x = 1\ny = 2\nn = 9\n"),
+        (9, "x = 1\ny = 2\nn = 9\n"),
+    ] {
+        assert_eq!(insert(&src, "a", index, "n = 9").unwrap(), keys(body));
+    }
+    for (index, body) in [
+        (0, "n = 9\nm = 8\nx = 1\ny = 2\n"),
+        (3, "x = 1\nn = 9\nm = 8\ny = 2\n"),
+    ] {
+        assert_eq!(
+            insert(&src, "a", index, "n = 9\nm = 8").unwrap(),
+            keys(body)
+        );
+    }
+    assert_eq!(
+        move_to(&src, "a/y", "a", 2).unwrap(),
+        keys("y = 2\nx = 1\n")
+    );
+    // A table never takes the keys of `a`.
+    let new = "[a.n]\nm = 9\n";
+    let before = |line: &str| src.replacen(line, &format!("{new}{line}"), 1);
+    for (index, line) in [
+        (0, "# about h\n"),
+        (2, "# about a\n"),
+        (3, "[a.t]\n"),
+        (4, "[a.t]\n"),
+    ] {
+        assert_eq!(
+            insert(&src, "a", index, "[n]\nm = 9").unwrap(),
+            before(line)
+        );
+    }
+    assert_eq!(
+        insert(&src, "a", 9, "[n]\nm = 9").unwrap(),
+        format!("{src}{new}")
+    );
+    // A table put before `a` goes above all of it.
+    let row = "[c]\nw = 4\n[a.h]\nq = 1\n# about a\n[a]\nx = 1\n";
+    assert_eq!(
+        insert(row, "", 1, "[n]\nm = 9").unwrap(),
+        row.replace("[a.h]", "[n]\nm = 9\n[a.h]")
+    );
+    // No keys yet, and inside a `[[g]]` entry.
+    assert_eq!(
+        insert("[a.h]\nq = 1\n[a]\n", "a", 1, "n = 9").unwrap(),
+        "[a.h]\nq = 1\n[a]\nn = 9\n"
+    );
+}
+
 /// A document with a number for every value and comment, so each is one of a kind.
 fn random_document(rng: &mut Rng) -> String {
     let mut n = 0;
@@ -493,8 +554,8 @@ fn random_document(rng: &mut Rng) -> String {
         if used.contains(&header) && !header.starts_with("[[") {
             continue;
         }
-        // A header below its own sub-tables is a case of its own (backlog).
-        if header == "[a]" && used.iter().any(|h| h.contains("a.")) {
+        // Not TOML: `[g.s]` makes `g` a table.
+        if header == "[[g]]" && used.contains(&"[g.s]") && !used.contains(&header) {
             continue;
         }
         used.push(header);
@@ -617,7 +678,12 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
                     parent: to.clone(),
                     index: rng.below(6),
                 },
-                fragment: "new = 999".into(),
+                // A table into `d.x = 1` with a `[d.e]` is a case of its own (backlog).
+                fragment: match rng.below(2) {
+                    0 if to != [Seg::Key("d".into())] => "[new]\nin = 999",
+                    _ => "new = 999",
+                }
+                .into(),
                 on_collision: OnCollision::Cancel,
                 suggested_key: None,
             },
@@ -662,10 +728,16 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
                 _ => 0,
             };
             let parent = rows.iter().find(|r| r.path == to).map_or(&tree.root, |r| r);
-            let rows = &parent.children;
-            let table = rows
-                .iter()
-                .position(|r| matches!(r.kind, NodeKind::Table | NodeKind::ArrayOfTables));
+            let moved = |r: &&Node| kind == 1 && r.path == path;
+            let index = index - parent.children.iter().take(index).filter(moved).count();
+            let rows: Vec<&Node> = parent.children.iter().filter(|r| !moved(r)).collect();
+            // The first table below the keys, which start at the own header.
+            let header = src.find(&format!("[{}]\n", keys(&to).join(".")));
+            let header = header.unwrap_or(0);
+            let table = rows.iter().position(|r| {
+                matches!(r.kind, NodeKind::Table | NodeKind::ArrayOfTables)
+                    && r.text_range.start >= header
+            });
             [
                 Some(index.min(rows.len())),
                 table.filter(|_| !to.is_empty()),
@@ -685,7 +757,9 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
             if line.starts_with('=') {
                 kept = after.get(line) == Some(was);
             } else if let Some((header, at)) = touching.get(line.as_str()) {
-                if !edited.contains(at) && !below_comment && !joined {
+                // The header of a table whose sub-table comes first is not its start.
+                let own = kind < 3 && *header == format!("[{}]", keys(&path).join("."));
+                if !own && !edited.contains(at) && !below_comment && !joined {
                     kept = touching_after
                         .get(line.as_str())
                         .is_some_and(|(h, _)| h == header);
@@ -703,8 +777,12 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
                 failures.push(format!("{what}\n{line} lost\n{src}----\n{out}"));
             }
         }
+        let mut new_owner = keys(&to);
+        if matches!(&m, Mutation::Insert { fragment, .. } if fragment.starts_with('[')) {
+            new_owner.push("new".into());
+        }
         if kind == 4
-            && after.get("=999") != Some(&keys(&to))
+            && after.get("=999") != Some(&new_owner)
             && !matches!(
                 rows.iter().find(|r| r.path == to).map(|r| &r.kind),
                 Some(NodeKind::ArrayOfTables)

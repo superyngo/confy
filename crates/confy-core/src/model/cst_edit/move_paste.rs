@@ -18,7 +18,7 @@ use super::replace_delete::{
 };
 use super::tree_nav::{
     extend_over_newline, fragment_key_segs, inline_raw_member_index, next_is_header, node_at,
-    resolve_insert_at,
+    node_start_root_index, resolve_insert_at,
 };
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::{MutateError, OnCollision, Target as InsTarget};
@@ -234,6 +234,18 @@ fn insert_with(
         );
     }
 
+    // `[a.h]` may stand above `[a]`: `own_start` is the first row below the table's
+    // own header, 0 in the usual order.
+    let own = own_header(&idx, &target.parent);
+    let own_index = own.as_ref().map(|h| h.index());
+    let own_start = own_index.map_or(0, |own| {
+        let above = |c: &Node| rows_start(&idx, c).is_some_and(|at| at < own);
+        match parent.children.first() {
+            Some(first) if above(first) => parent.children.partition_point(above),
+            _ => 0,
+        }
+    });
+
     // A header-less **multi-entry** fragment (a copied `[T/D]` table block, whose
     // members are several flat dotted entries) is inserted one entry at a time, so the
     // dotted prefix and the per-leaf collision check apply to each member — a single
@@ -251,7 +263,7 @@ fn insert_with(
         let anchor_path: Option<Vec<Seg>> = parent
             .children
             .iter()
-            .skip(target.index)
+            .skip(target.index.max(own_start))
             .find(|c| !matches!(c.kind, NodeKind::Comment(_)))
             .map(|c| c.path.clone());
         for entry_text in entry_texts(&frag) {
@@ -347,27 +359,33 @@ fn insert_with(
     // headerless table, after the last dotted member; never inside a section), a
     // header-like one no earlier than it. The Root keeps explicit-position
     // semantics (out-of-partition inserts there still surface `Illegal`).
-    let split = parent
-        .children
+    // It starts at `own_start`.
+    let split = parent.children[own_start..]
         .iter()
         .position(|c| {
             matches!(c.kind, NodeKind::Table | NodeKind::ArrayOfTables)
                 && c.format != Format::Dotted
         })
-        .unwrap_or(parent.children.len());
+        .map_or(parent.children.len(), |i| own_start + i);
     let parent_is_table = matches!(parent.kind, NodeKind::Table);
-    let eff_index = if parent_is_table && !has_header {
-        target.index.min(split)
-    } else if parent_is_table && has_header {
-        target.index.max(split)
-    } else {
+    // A table put right after the last of those rows goes above the own header.
+    let above_own = has_header && own_start > 0 && target.index == own_start;
+    let eff_index = if !parent_is_table || above_own {
         target.index
+    } else if !has_header {
+        target.index.clamp(own_start, split)
+    } else if target.index < own_start {
+        target.index
+    } else {
+        target.index.max(split)
     };
     // Carry the dotted ancestor prefix onto the key *before* the collision check, so
     // an Overwrite/splice keeps the destination prefix. Collision is decided on
     // `frag_segs` (the key relative to the parent), which equals the leaf's projected
     // path tail regardless of how the key is written.
-    check_partition(parent, &frag, eff_index)?;
+    if !parent_is_table {
+        check_partition(parent, &frag, eff_index)?;
+    }
     if !dotted_prefix.is_empty() {
         prefix_entry_key(&frag, &dotted_prefix)?;
     }
@@ -458,8 +476,6 @@ fn insert_with(
         // The first header below the parent's own keys: past it, a key would be
         // that table's. Asked of the index, as a scan of the tree is slow
         // (`table_member_spans`).
-        let own = own_header(&idx, &target.parent);
-        let own_index = own.as_ref().map(|h| h.index());
         let next = idx.iter().find_map(|(_, t)| match t {
             Target::Header(h) | Target::AotEntry(h) if own_index < Some(h.index()) => Some(h),
             _ => None,
@@ -475,6 +491,10 @@ fn insert_with(
                 let last = last_dotted.ok_or(MutateError::Unsupported)?;
                 at.min(extend_over_newline(tree, last + 1))
             }
+            _ if has_header && !above_own && eff_index < parent.children.len() => {
+                rows_start(&idx, &parent.children[eff_index]).unwrap_or(at)
+            }
+            (_, Some(header)) if above_own => touching_comment_start(&header, |_| true),
             (Some(next), Some(header)) if !has_header && at > next.index() => {
                 own_section_end(tree, &header)
             }
@@ -552,6 +572,17 @@ fn own_header(idx: &CstIndex, path: &[Seg]) -> Option<SyntaxNode> {
             Target::Header(h) | Target::AotEntry(h) => Some(h.clone()),
             _ => None,
         })
+}
+
+/// The ROOT-child index of the first row of `node`: its header, or a sub-table (with
+/// its comment) above that header.
+fn rows_start(idx: &CstIndex, node: &Node) -> Option<usize> {
+    let own = node_start_root_index(idx, node);
+    let first = match node.kind {
+        NodeKind::Table => node.children.first().and_then(|c| rows_start(idx, c)),
+        _ => None,
+    };
+    own.into_iter().chain(first).min()
 }
 
 /// The ROOT-child index past the last key of the section `header` opens.
@@ -682,7 +713,7 @@ pub(crate) fn unpack_inline_table(value_text: &str) -> Option<Vec<String>> {
     (!entries.is_empty()).then_some(entries)
 }
 
-/// D5 (TOML table-capture): within a table/root the legal layout is partitioned —
+/// D5 (TOML table-capture): within the root the legal layout is partitioned —
 /// a leading region (scalars / arrays / inline tables) then a header region
 /// (sub-`[table]` / `[[aot]]`). A `[table]`/`[[aot]]` header placed before the
 /// keys that follow it would capture them; a plain key after a header would be

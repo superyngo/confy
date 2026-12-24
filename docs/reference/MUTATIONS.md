@@ -48,7 +48,9 @@ Notes:
 - **Position is clamped, not rejected, for a table destination**: an entry whose index points past
   the table's sub-sections lands at the end of its entry run (so the paste "Into" slot — append —
   always works, e.g. an entry into `[pt]` whose only children are `[pt.a]`/`[pt.b]`); a section
-  targeted before the entries lands at the start of the section run. Only a Root-level
+  targeted before the entries lands at the start of the section run. When `[a.h]` stands above
+  `[a]`, both runs start at `[a]`'s own header: an entry never goes above it, and a section targeted
+  above it lands above it. "Before `a`" is then above `[a.h]`. Only a Root-level
   out-of-partition insert still reports `Illegal`. `a.x = 1` with an `[a.b]` below it counts as
   one row above every header, so a Root entry right after it is written before the first header
   (and the comment touching that one).
