@@ -386,7 +386,8 @@ fn insert_with(
     if !parent_is_table {
         check_partition(parent, &frag, eff_index)?;
     }
-    if !dotted_prefix.is_empty() {
+    // The headers of a table already carry the whole path.
+    if !has_header && !dotted_prefix.is_empty() {
         prefix_entry_key(&frag, &dotted_prefix)?;
     }
     // Collision is **exact full path** (`target.parent ++ frag_segs`): dotted siblings

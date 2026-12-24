@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(toml): a table put into a table written as `d.x = 1` plus `[d.e]` gets its name once. It became `[d.d.n]`, also when `[d.f]` was only moved above `[d.e]`; inside `[a]` it left `a` altogether, and its own sub-tables stayed behind under `[d.n]`
 - docs: close `B73` as `D97`; widen `B74` to comments that land in another table; record a table that gets its parent's name twice (B76), an invalid file that opens (B77) and web tests that need an English system (B78)
 - fix(toml): rows put into a table stay in it when its sub-table comes first in the file. With `[a.h]` above `[a]`, a key added or moved to `a`, or only moved within it, landed above `[a.h]`, in another table or at the top level. It now goes where you put it below `[a]`. A table put between the keys of such an `a` no longer takes the keys below it, and one put before `a` goes above all of it
 - docs: close `B69`, `B70` and `B71` as `D94`–`D96`; record four TOML faults found while checking them: reordering all the rows of a group inside itself (B72), a key landing outside a table whose header comes late (B73), adding next to another section's comment (B74), and slow commenting out of a table with very many sub-tables (B75)

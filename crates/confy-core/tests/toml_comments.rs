@@ -520,6 +520,34 @@ fn rows_put_into_a_table_below_its_own_sub_table_stay_in_it() {
     );
 }
 
+/// `d` has dotted keys and sections: a section put into it has its name once.
+#[test]
+fn a_table_put_into_a_dotted_table_with_sections_is_named_once() {
+    let src = "d.x = 1\n[d.e]\ny = 1\n[d.f]\nz = 1\n";
+    let put = |src: &str, parent: &str, text: &str| insert(src, parent, 9, text).unwrap();
+    assert_eq!(
+        put(src, "d", "[n]\nq = 1\n[n.s]\nr = 1"),
+        format!("{src}[d.n]\nq = 1\n[d.n.s]\nr = 1\n")
+    );
+    assert_eq!(
+        put(src, "d", "[[n]]\nq = 1"),
+        format!("{src}[[d.n]]\nq = 1\n")
+    );
+    assert_eq!(
+        move_to(src, "d/f", "d", 1).unwrap(),
+        "d.x = 1\n[d.f]\nz = 1\n[d.e]\ny = 1\n"
+    );
+    let deep = "[a]\nd.k.x = 1\n[a.d.k.e]\ny = 1\n";
+    assert_eq!(
+        put(deep, "a/d/k", "[n]\nq = 1"),
+        format!("{deep}[a.d.k.n]\nq = 1\n")
+    );
+    assert_eq!(
+        put(deep, "a/d/k", "n = 1"),
+        deep.replace("x = 1\n", "x = 1\nd.k.n = 1\n")
+    );
+}
+
 /// A document with a number for every value and comment, so each is one of a kind.
 fn random_document(rng: &mut Rng) -> String {
     let mut n = 0;
@@ -678,9 +706,8 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
                     parent: to.clone(),
                     index: rng.below(6),
                 },
-                // A table into `d.x = 1` with a `[d.e]` is a case of its own (backlog).
                 fragment: match rng.below(2) {
-                    0 if to != [Seg::Key("d".into())] => "[new]\nin = 999",
+                    0 => "[new]\nin = 999",
                     _ => "new = 999",
                 }
                 .into(),
