@@ -727,6 +727,26 @@ fn remark_implicit_table_with_no_own_header() {
 }
 
 #[test]
+fn remark_takes_a_table_with_very_many_sub_tables() {
+    // One splice per section took minutes here.
+    let subs: String = (0..1600)
+        .map(|n| format!("# about {n}\n[t.s{n}]\na = 1\n\n"))
+        .collect();
+    let src = format!("[t]\n{subs}[z]\nq = 1\n");
+    let mut d = doc(&src);
+    d.apply(Mutation::Remark {
+        path: vec![Seg::Key("t".into())],
+    })
+    .unwrap();
+    let commented: String = src
+        .lines()
+        .take_while(|l| *l != "[z]")
+        .map(|l| format!("# {l}").trim_end().to_string() + "\n")
+        .collect();
+    assert_eq!(d.serialize(), commented + "[z]\nq = 1\n");
+}
+
+#[test]
 fn remark_comments_out_an_aot_entry() {
     let mut d = doc("[[p]]\nn = 1\n[[p]]\nn = 2\n");
     d.apply(Mutation::Remark {

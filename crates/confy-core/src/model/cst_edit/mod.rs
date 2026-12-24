@@ -118,8 +118,7 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             tree
         }
         Mutation::Remark { path } => {
-            remark(&tree, &path)?;
-            tree
+            return finish(remark(syntax, &path)?);
         }
         Mutation::Move {
             sources,

@@ -1312,8 +1312,8 @@ fn table_comment_at(
 
 /// Toggle the node at `path` between live and commented-out. A live entry becomes a
 /// `# …` comment of its source line; a comment is uncommented by stripping the `#`
-/// and reparsing as live TOML. (Table/AoT subtree remark is deferred.)
-pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError> {
+/// and reparsing as live TOML. Gives back the new document text.
+pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<String, MutateError> {
     let (proj, idx) = walk(tree, "");
     let target = match idx.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone()) {
         Some(t) => t,
@@ -1328,7 +1328,7 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             if is_table && matches!(path.last(), Some(Seg::Key(_))) {
                 let spans = table_member_spans(&idx, path);
                 if !spans.is_empty() {
-                    return remark_table_spans(tree, &spans);
+                    return Ok(remark_table_spans(tree, &spans));
                 }
             }
             return Err(MutateError::NotFound);
@@ -1341,10 +1341,7 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             if parent.kind() != SyntaxKind::ROOT {
                 return Err(MutateError::Unsupported);
             }
-            // A splice renumbers every live handle under the root.
-            drop(idx);
-            comment_out_lines(&parent, entry.index(), entry.index() + 1, false);
-            Ok(())
+            Ok(remark_table_spans(tree, &[MemberSpan::Entry(entry)]))
         }
         // An element of a multiline array: its lines (with the `,` and the EOL
         // comment) become `#` lines. Elements it shares a line with move to lines
@@ -1382,7 +1379,7 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
                     text += &format!("{newline}{indent}");
                 }
             }
-            array_rewrite_span(&arr, start, end, &text)
+            array_rewrite_span(tree, &arr, start, end, &text)
         }
         // A comment INSIDE an array: the recovered text is element source, not
         // a document, so it goes back through the array rewrite rather than
@@ -1394,7 +1391,7 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
         {
             let arr = first.parent().expect("checked by the guard");
             let (start, end, recovered) = array_comment_block(&arr, &first);
-            array_rewrite_span(&arr, start, end, recovered.trim_end())
+            array_rewrite_span(tree, &arr, start, end, recovered.trim_end())
         }
         // Uncomment a comment block: strip `#` and reparse the lines as live TOML.
         Target::Comment(first) => {
@@ -1406,71 +1403,60 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             if let Some(e) = parse.errors.first() {
                 return Err(MutateError::Fragment(e.to_string()));
             }
-            let frag = parse.into_syntax().clone_for_update();
-            let mut new_els: Vec<_> = frag.children_with_tokens().collect();
-            while matches!(new_els.last(), Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::NEWLINE)
-            {
-                new_els.pop();
-            }
-            for e in &new_els {
-                e.detach();
-            }
-            parent.splice_children(start..end, new_els);
-            Ok(())
+            let full = tree.to_string();
+            let from = usize::from(els[start].text_range().start());
+            let to = els
+                .get(end)
+                .map_or(full.len(), |e| e.text_range().start().into());
+            let live = stripped.trim_end_matches(['\r', '\n']);
+            Ok(format!("{}{live}{}", &full[..from], &full[to..]))
         }
         // Comment out a whole `[table]` / `[[aot]]` entry, line by line.
         Target::Header(_) | Target::AotEntry(_) => {
-            remark_table_spans(tree, &table_member_spans(&idx, path))
+            Ok(remark_table_spans(tree, &table_member_spans(&idx, path)))
         }
         _ => Err(MutateError::Unsupported),
     }
 }
 
-/// Comment out each of a table's member spans independently (reverse document
-/// order, so earlier splice offsets stay valid). Each span becomes its own standalone
-/// comment in place; spans are never merged into one contiguous block, since
-/// they may already be scattered (`docs/reference/MUTATIONS.md` *Member spans*).
-fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), MutateError> {
-    // Measured first: a section runs up to the next header, which is gone once the
-    // section below is commented out.
-    let ends: Vec<usize> = spans
+/// Comment out each of a table's member spans, each in its own place. The text
+/// is rebuilt at once, as a splice per span would go through the whole tree each time.
+fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> String {
+    let full = tree.to_string();
+    let root: Vec<SyntaxElement> = tree.children_with_tokens().collect();
+    let offset = |i: usize| {
+        root.get(i)
+            .map_or(full.len(), |e| usize::from(e.text_range().start()))
+    };
+    let ranges: Vec<(usize, usize)> = spans
         .iter()
         .map(|s| match s {
-            MemberSpan::Section(s) => s.end(),
-            MemberSpan::Entry(entry) => entry.index() + 1,
+            MemberSpan::Entry(e) => (e.index(), e.index() + 1),
+            MemberSpan::Section(s) => (s.start(), s.end()),
         })
         .collect();
-    let starts: Vec<usize> = spans.iter().map(MemberSpan::start).collect();
-    for (nth, (s, end)) in spans.iter().zip(ends).enumerate().rev() {
-        match s {
-            MemberSpan::Entry(entry) => {
-                let parent = entry.parent().ok_or(MutateError::NotFound)?;
-                comment_out_lines(&parent, entry.index(), end, false);
-            }
-            MemberSpan::Section(s) => {
-                // What follows is a comment of the next section: two touching
-                // comments would be one, and could not be uncommented apart.
-                let apart = starts.get(nth + 1) != Some(&end)
-                    && matches!(
-                        tree.green().children().nth(end),
-                        Some(NodeOrToken::Token(_))
-                    );
-                comment_out_lines(tree, s.start(), end, apart);
-            }
-        }
+    let mut out = String::with_capacity(full.len() * 2);
+    let mut from = 0;
+    for (nth, (s, &(i, end))) in spans.iter().zip(&ranges).enumerate() {
+        // What follows is a comment of the next section: two touching
+        // comments would be one, and could not be uncommented apart.
+        let apart = matches!(s, MemberSpan::Section(_))
+            && ranges.get(nth + 1).map(|r| r.0) != Some(end)
+            && matches!(root.get(end), Some(NodeOrToken::Token(_)));
+        out.push_str(&full[from..offset(i)]);
+        out.push_str(&commented_lines(&full[offset(i)..offset(end)], apart));
+        from = offset(end);
     }
-    Ok(())
+    out.push_str(&full[from..]);
+    out
 }
 
-/// Comment out ROOT-children `i..end` line by line: `# `-prefix each source
-/// line, reparse as COMMENT tokens, and splice them back in place. Shared by
-/// the `Target::Entry` remark arm and `remark_table_spans`. `apart` leaves the blank
-/// lines below as they are, and adds one if there is none.
-fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize, apart: bool) {
-    let raw = root_text(tree, i, end);
+/// `raw` with `# ` before each line. `apart` leaves the blank lines below as they
+/// are, and adds one if there is none.
+fn commented_lines(raw: &str, apart: bool) -> String {
     let body = match apart {
         true => raw.trim_end(),
-        false => raw.strip_suffix('\n').unwrap_or(&raw),
+        false => raw.strip_suffix('\n').unwrap_or(raw),
     };
     let commented: String = body
         .split('\n')
@@ -1487,51 +1473,28 @@ fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize, apart: bool) {
     if apart && newline.matches('\n').count() < 2 {
         newline = newline.repeat(2);
     }
-    let frag = crate::model::toml_parse::parse(&format!("{commented}{newline}"))
-        .into_syntax()
-        .clone_for_update();
-    let new_els: Vec<_> = frag.children_with_tokens().collect();
-    for e in &new_els {
-        e.detach();
-    }
-    tree.splice_children(i..end, new_els);
+    commented + &newline
 }
 
-/// Rewrite one byte span of an `ARRAY`'s own source and splice the reparsed
-/// array back over its slot. Token surgery inside a multiline array is
-/// brittle (taplo bakes padding into neighbouring nodes, and a comment line
-/// owns an indent token that is not part of the comment), so the remark
-/// directions below edit the array's *text* and let the parser rebuild it —
-/// the same shape JSON's `rebuild_multiline` and YAML's `rows::splice`
-/// use. `start`/`end` are absolute byte offsets into the document.
+/// The document with `start..end`, a piece of the array `arr`, replaced by
+/// `new_text`. The array is parsed by itself first, so the error is about the
+/// fragment.
 fn array_rewrite_span(
+    tree: &SyntaxNode,
     arr: &SyntaxNode,
     start: usize,
     end: usize,
     new_text: &str,
-) -> Result<(), MutateError> {
-    let base: usize = arr.text_range().start().into();
-    let src = arr.text().to_string();
-    let (s, e) = (start - base, end - base);
-    let mut text = String::with_capacity(src.len() + new_text.len());
-    text.push_str(&src[..s]);
-    text.push_str(new_text);
-    text.push_str(&src[e..]);
-
-    let parse = crate::model::toml_parse::parse(&format!("__a__ = {text}\n"));
-    if let Some(err) = parse.errors.first() {
-        return Err(MutateError::Fragment(err.to_string()));
+) -> Result<String, MutateError> {
+    let full = tree.to_string();
+    let range = arr.text_range();
+    let head = &full[usize::from(range.start())..start];
+    let tail = &full[end..usize::from(range.end())];
+    let parse = crate::model::toml_parse::parse(&format!("__a__ = {head}{new_text}{tail}\n"));
+    match parse.errors.first() {
+        Some(err) => Err(MutateError::Fragment(err.to_string())),
+        None => Ok(format!("{}{new_text}{}", &full[..start], &full[end..])),
     }
-    let frag = parse.into_syntax().clone_for_update();
-    let new_arr = frag
-        .descendants()
-        .find(|n| n.kind() == SyntaxKind::ARRAY)
-        .ok_or_else(|| MutateError::Fragment("not an array".into()))?;
-    new_arr.detach();
-    let parent = arr.parent().ok_or(MutateError::NotFound)?;
-    let i = arr.index();
-    parent.splice_children(i..i + 1, vec![NodeOrToken::Node(new_arr)]);
-    Ok(())
 }
 
 /// The byte offset just past an array element's line content: the element,
