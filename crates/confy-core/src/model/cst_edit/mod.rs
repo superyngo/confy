@@ -20,6 +20,7 @@ mod aot_group;
 mod convert;
 mod dotted_table;
 pub(crate) mod escape;
+pub(crate) mod keys;
 mod move_paste;
 mod rename;
 mod replace_delete;

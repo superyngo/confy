@@ -38,6 +38,10 @@ Notes:
   re-prefixed for the destination.
 - An **entry into an implicit table** (only `[a.sub]` written) synthesizes the `[a]` section at
   the table's first definition. An **entry into a mixed table** joins the dotted-member run.
+- **Keys confy builds** go through `cst_edit/keys.rs`, conversion to TOML included. taplo takes a bare
+  `0e0`, or the joined segments of `0.0` and `1.0x`, for a number and refuses these valid keys, so the
+  segment in the way is quoted (`["0e0"]`, `[0."0"]`). A key it reads (`8080`, `[1.5]`) stays bare, and
+  a rename typed as `0e0` is quoted the same way.
 - **Collision** is decided on the inserted leaf's *exact full path*: dotted siblings sharing only a
   prefix (`a.x` beside `a.y`) merge; an identical full key clashes.
 - **Position is clamped, not rejected, for a table destination**: an entry whose index points past

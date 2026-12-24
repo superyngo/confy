@@ -2,6 +2,7 @@
 //! detection, and whole-table `$EDITOR` block replace — split out of
 //! `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
+use super::keys::{join_segs, typed_key};
 use super::move_paste::inline_table_insert;
 use super::rename::{entry_seg_idx, is_key_seg, rename_key_seg_at_pos};
 use super::replace_delete::{delete_seq_element, detach_entry_line};
@@ -125,21 +126,25 @@ pub(crate) fn strip_key_prefix(entry: &SyntaxNode, strip: usize) -> String {
     let old_key = key.to_string();
     // The ENTRY begins with its KEY token text, so the new key text plus the rest of
     // the entry (the ` = value …` tail) reproduces a scope-relative line.
+    let mut segs: Vec<String> = Vec::new();
     let mut new_key = String::new();
     let mut seen_segs = 0usize;
-    let mut started = false;
     for c in key.children_with_tokens() {
         if let NodeOrToken::Token(t) = &c {
-            if is_key_seg(t.kind()) {
-                seen_segs += 1;
-                if seen_segs > strip {
-                    started = true;
+            let is_seg = is_key_seg(t.kind());
+            seen_segs += usize::from(is_seg);
+            if seen_segs > strip {
+                new_key.push_str(t.text());
+                if is_seg {
+                    segs.push(t.text().to_string());
                 }
             }
-            if started {
-                new_key.push_str(t.text());
-            }
         }
+    }
+    // Without the segments before it, `1x` in `a.1.1x` reads as a decimal.
+    let mended = join_segs(segs.clone());
+    if mended != segs.join(".") {
+        new_key = mended + &new_key[new_key.trim_end().len()..];
     }
     format!("{new_key}{}", &full[old_key.len()..])
 }
@@ -260,10 +265,7 @@ pub(crate) fn rename_dotted_segment(
         return Err(MutateError::Illegal("cannot rename root".into()));
     }
     // Validate: new_seg must be a valid TOML key.
-    let parse = taplo::parser::parse(&format!("{new_seg} = 0\n"));
-    if let Some(e) = parse.errors.first() {
-        return Err(MutateError::Fragment(e.to_string()));
-    }
+    typed_key(new_seg)?;
 
     let seg_pos = path.len() - 1;
     let members = dotted_member_entries(idx, path);

@@ -514,11 +514,10 @@ fn key_segments(key: &SyntaxNode) -> Vec<Seg> {
 /// projection is about to produce. Empty when `new_key` doesn't parse as a key
 /// (the caller's `Mutation::Rename` rejects it on the same grounds).
 pub(crate) fn decode_key_source(new_key: &str) -> Vec<String> {
-    let parse = taplo::parser::parse(&format!("{new_key} = 0\n"));
-    if !parse.errors.is_empty() {
+    let Ok(key) = crate::model::cst_edit::keys::typed_key(new_key) else {
         return Vec::new();
-    }
-    parse
+    };
+    taplo::parser::parse(&format!("{key} = 0\n"))
         .into_syntax()
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KEY)

@@ -79,7 +79,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    rename.rs (Rename), convert.rs (ConvertKind), dotted_table.rs (synthetic
                    `[T/D]` table helpers), aot_group.rs (`[[array-of-tables]]` group spans),
                    tree_nav.rs (shared projected-tree/CST-index navigation), escape.rs
-                   (basic-string escape helpers), spans.rs (node_text_spans: the byte ranges a
+                   (basic-string escape helpers), keys.rs (the one place a TOML key is
+                   written, quoting what the parser would refuse), spans.rs (node_text_spans: the byte ranges a
                    Node's Block owns — table/AoT member spans, EOL comment and trailing blank
                    run included, a preceding standalone Comment excluded)
     json/

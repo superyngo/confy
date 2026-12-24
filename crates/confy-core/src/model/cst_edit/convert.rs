@@ -7,6 +7,7 @@ use super::dotted_table::{
     dotted_member_entries, is_headerless_table, replace_dotted_table, strip_key_prefix,
 };
 use super::escape::{encode_basic_string, encode_multiline_basic, string_inner, unescape_basic};
+use super::keys::prefix_entry_text;
 use super::rename::is_key_seg;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
@@ -538,8 +539,8 @@ pub(crate) fn convert_table(
             KT::TableInline => return Err(MutateError::Illegal("table is already inline".into())),
             KT::TableDotted => members
                 .iter()
-                .map(|m| format!("{key_text}.{m}\n"))
-                .collect::<String>(),
+                .map(|m| Ok(format!("{}\n", prefix_entry_text(&key_text, m)?)))
+                .collect::<Result<String, MutateError>>()?,
             KT::TableScope => {
                 if entry_follows_before_next_header(tree, entry.index()) {
                     return Err(MutateError::Illegal(
@@ -694,12 +695,12 @@ pub(crate) fn convert_table(
             body.iter()
                 .map(|el| match el {
                     NodeOrToken::Node(n) if n.kind() == SyntaxKind::ENTRY => {
-                        format!("{rel_prefix}.{}", n.to_string().trim_start())
+                        prefix_entry_text(&rel_prefix, n.to_string().trim_start())
                     }
-                    NodeOrToken::Node(n) => n.to_string(),
-                    NodeOrToken::Token(t) => t.text().to_string(),
+                    NodeOrToken::Node(n) => Ok(n.to_string()),
+                    NodeOrToken::Token(t) => Ok(t.text().to_string()),
                 })
-                .collect::<String>()
+                .collect::<Result<String, _>>()?
         }
         KT::TableInline => {
             if body

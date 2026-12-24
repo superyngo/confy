@@ -1,6 +1,7 @@
 //! `[[array-of-tables]]` group span/insert/entry-extraction helpers — split
 //! out of `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
+use super::keys::prefix_entry_text;
 use super::move_paste::rewrite_last_key;
 use super::replace_delete::{
     key_path, path_key_display, section_end_strict_from, table_member_spans, MemberSpan,
@@ -231,7 +232,7 @@ pub(crate) fn aot_entry_member_fragments(
             EntryEvent::Entry(text) => frags.push(if prefix.is_empty() {
                 format!("{text}\n")
             } else {
-                format!("{prefix}.{text}\n")
+                format!("{}\n", prefix_entry_text(&prefix, &text)?)
             }),
             EntryEvent::Comment(_) => {}
         }

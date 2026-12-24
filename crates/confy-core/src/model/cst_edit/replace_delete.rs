@@ -8,7 +8,8 @@ use super::dotted_table::{
     dotted_ancestor_prefix_len, dotted_member_entries, inline_ancestor_len, inline_member_entries,
     is_headerless_table, replace_dotted_table, replace_inline_dotted_table, strip_key_prefix,
 };
-use super::move_paste::{quote_key_seg, trivia_tokens};
+use super::keys::{key_path_text, mend_key};
+use super::move_paste::trivia_tokens;
 use super::rename::is_key_seg;
 use super::tree_nav::{
     comment_block_range, comment_block_range_in, extend_over_newline_in, is_scalar_kind,
@@ -160,13 +161,14 @@ pub(crate) fn section_span_text(tree: &SyntaxNode, header: &SyntaxNode) -> Strin
 
 /// The dotted source form of a key path (`[s, a]` → `s.a`, quoting as needed).
 pub(crate) fn path_key_display(path: &[Seg]) -> String {
-    path.iter()
+    let keys: Vec<&String> = path
+        .iter()
         .filter_map(|s| match s {
-            Seg::Key(k) => Some(quote_key_seg(k)),
+            Seg::Key(k) => Some(k),
             Seg::Index(_) => None,
         })
-        .collect::<Vec<_>>()
-        .join(".")
+        .collect();
+    key_path_text(&keys)
 }
 
 /// `path` as a header spells it: its keys, without the array indexes.
@@ -226,6 +228,7 @@ pub(crate) fn strip_section_header_prefix(frag: &SyntaxNode, strip: usize) {
         for c in &els[..keep_from] {
             c.detach();
         }
+        mend_key(&key);
     }
 }
 

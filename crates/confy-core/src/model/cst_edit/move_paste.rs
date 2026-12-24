@@ -9,7 +9,8 @@ use super::dotted_table::{
     strip_key_prefix,
 };
 use super::joinable_entry;
-use super::rename::{is_key_seg, key_seg_token};
+use super::keys::{key_path_text, mend_key, prefix_key, quote_key_seg};
+use super::rename::key_seg_token;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
     delete_many, insert_comment, key_path, path_key_display, section_end_strict_from, section_text,
@@ -537,7 +538,7 @@ pub(crate) fn parse_fragment_adapted(
     // Not a standalone document — try treating it as a bare value with a key.
     let wrapped = format!(
         "{} = {}\n",
-        suggested_key.unwrap_or(PLACEHOLDER_KEY),
+        quote_key_seg(suggested_key.unwrap_or(PLACEHOLDER_KEY)),
         frag_text.trim_end()
     );
     let parse2 = taplo::parser::parse(&wrapped);
@@ -959,7 +960,7 @@ pub(crate) fn rewrite_last_key(frag: &SyntaxNode, new_seg: &str) -> Result<(), M
         .filter_map(key_seg_token)
         .last()
         .ok_or_else(|| MutateError::Fragment("fragment key has no segment".into()))?;
-    let parse = taplo::parser::parse(&format!("{new_seg} = 0\n"));
+    let parse = taplo::parser::parse(&format!("{} = 0\n", quote_key_seg(new_seg)));
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -973,6 +974,7 @@ pub(crate) fn rewrite_last_key(frag: &SyntaxNode, new_seg: &str) -> Result<(), M
     nk.detach();
     let i = last.index();
     key.splice_children(i..i + 1, vec![NodeOrToken::Token(nk)]);
+    mend_key(&key);
     Ok(())
 }
 
@@ -986,35 +988,7 @@ pub(crate) fn prefix_entry_key(frag: &SyntaxNode, prefix: &[String]) -> Result<(
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KEY)
         .ok_or_else(|| MutateError::Fragment("fragment has no key".into()))?;
-    let joined = prefix
-        .iter()
-        .map(|s| quote_key_seg(s))
-        .collect::<Vec<_>>()
-        .join(".");
-    // Borrow correctly-tokenized `<prefix>.` segments (idents + dots) from a
-    // throwaway parse, then splice them in front of the original key — preserving
-    // the original final segment's tokens (and the entry's spacing) verbatim.
-    let parsed = taplo::parser::parse(&format!("{joined}.__seg__ = 0\n"));
-    if let Some(e) = parsed.errors.first() {
-        return Err(MutateError::Fragment(e.to_string()));
-    }
-    let pkey = parsed
-        .into_syntax()
-        .clone_for_update()
-        .descendants()
-        .find(|n| n.kind() == SyntaxKind::KEY)
-        .ok_or_else(|| MutateError::Fragment("invalid key".into()))?;
-    let toks: Vec<_> = pkey.children_with_tokens().collect();
-    let last = toks
-        .iter()
-        .rposition(|c| matches!(c, NodeOrToken::Token(t) if is_key_seg(t.kind())))
-        .ok_or_else(|| MutateError::Fragment("invalid key".into()))?;
-    let prefix_tokens = &toks[..last];
-    for e in prefix_tokens {
-        e.detach();
-    }
-    key.splice_children(0..0, prefix_tokens.to_vec());
-    Ok(())
+    prefix_key(&key, &key_path_text(prefix))
 }
 
 /// Prefix every `[table]`/`[[aot]]` header in a section fragment with `prefix`, so a
@@ -1029,11 +1003,7 @@ pub(crate) fn prefix_section_headers(
     if prefix.is_empty() {
         return Ok(());
     }
-    let joined = prefix
-        .iter()
-        .map(|s| quote_key_seg(s))
-        .collect::<Vec<_>>()
-        .join(".");
+    let joined = key_path_text(prefix);
     let headers: Vec<SyntaxNode> = frag
         .descendants()
         .filter(|n| {
@@ -1048,41 +1018,9 @@ pub(crate) fn prefix_section_headers(
             .children()
             .find(|c| c.kind() == SyntaxKind::KEY)
             .ok_or_else(|| MutateError::Fragment("header has no key".into()))?;
-        let parsed = taplo::parser::parse(&format!("{joined}.__seg__ = 0\n"));
-        if let Some(e) = parsed.errors.first() {
-            return Err(MutateError::Fragment(e.to_string()));
-        }
-        let pkey = parsed
-            .into_syntax()
-            .clone_for_update()
-            .descendants()
-            .find(|n| n.kind() == SyntaxKind::KEY)
-            .ok_or_else(|| MutateError::Fragment("invalid key".into()))?;
-        let toks: Vec<_> = pkey.children_with_tokens().collect();
-        let last = toks
-            .iter()
-            .rposition(|c| matches!(c, NodeOrToken::Token(t) if is_key_seg(t.kind())))
-            .ok_or_else(|| MutateError::Fragment("invalid key".into()))?;
-        let prefix_tokens: Vec<_> = toks[..last].to_vec();
-        for e in &prefix_tokens {
-            e.detach();
-        }
-        key.splice_children(0..0, prefix_tokens);
+        prefix_key(&key, &joined)?;
     }
     Ok(())
-}
-
-/// A key segment as written in source: bare if it is a legal bare key, else a
-/// basic-quoted string.
-pub(crate) fn quote_key_seg(s: &str) -> String {
-    let bare = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare {
-        s.to_string()
-    } else {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    }
 }
 
 /// Move `sources` to `target`, returning the new document text. A source comment

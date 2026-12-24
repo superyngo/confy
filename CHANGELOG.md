@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(toml): keys that look like a zero-padded number no longer stop a conversion or an edit. A key such as `0e0`, or two in a row such as `0` in `0`, is written in quotes, so `{"0e0": 1}` converts to TOML, a table moves into `["0"]`, `K` turns such a table into `[…]`, and a rename to `0e0` works. An array element moved into a table also takes the name of an array called `a b` or `a.b` correctly. Keys the parser reads bare are written bare, now including `2024-01-01-b` (B63)
 - fix(yaml): text with a comma or bracket stays one item in a one-line collection. Moving, pasting, typing or renaming writes such a key or value in double quotes, so `alice, bob` into `[1]` gives `[1, "alice, bob"]` instead of three values, and `a{b` no longer saves a file other parsers refuse. Text that would still split is refused, and `K` to one line refuses an unsafe key as it did an unsafe value (B56)
 - docs: close the one-line YAML fix in the backlog and open what it turned up. `B56` moves to Done as `D68`. New: `B61`, invalid one-line collections that open and are misread, `B62`, a typed `x: y` that turns a list read-only, `B63`, TOML conversion refusing number-like keys, and `B64`, a space before a key's colon
 

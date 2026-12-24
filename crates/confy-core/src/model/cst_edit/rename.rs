@@ -3,6 +3,7 @@
 //! remediation).
 
 use super::dotted_table::rename_dotted_segment;
+use super::keys::{mend_key, typed_key};
 use super::tree_nav::find_parent;
 use crate::model::cst_project::{walk, Target};
 use crate::model::document::MutateError;
@@ -23,10 +24,7 @@ use taplo::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 ///   renames the segment at `path.len()-1` in all member dotted-key entries.
 pub(crate) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(), MutateError> {
     // Validate the new key fragment up front (shared by all branches).
-    let parse = taplo::parser::parse(&format!("{new_key} = 0\n"));
-    if let Some(e) = parse.errors.first() {
-        return Err(MutateError::Fragment(e.to_string()));
-    }
+    typed_key(new_key)?;
 
     let (proj, idx) = walk(tree, "");
     let maybe_target = idx.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone());
@@ -198,7 +196,7 @@ pub(crate) fn rename_key_seg_at_pos(
     let tok_idx = old_tok.index();
 
     // Build replacement tokens from a fresh parse.
-    let nk_root = taplo::parser::parse(&format!("{new_seg} = 0\n"))
+    let nk_root = taplo::parser::parse(&format!("{} = 0\n", typed_key(new_seg)?))
         .into_syntax()
         .clone_for_update();
     let mut nk_tokens: Vec<_> = nk_root
@@ -217,6 +215,7 @@ pub(crate) fn rename_key_seg_at_pos(
         t.detach();
     }
     key_node.splice_children(tok_idx..tok_idx + 1, nk_tokens);
+    mend_key(&key_node);
     Ok(())
 }
 

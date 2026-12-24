@@ -18,6 +18,7 @@
 
 use crate::model::any_doc::AnyDocument;
 use crate::model::cst_edit::escape::{encode_basic_string, string_inner, unescape_basic};
+use crate::model::cst_edit::keys::{key_path_text, quote_key_seg};
 use crate::model::document::{ConfigDocument, ConvertAbort, DocFormat};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, ScalarType, Seg};
 use crate::model::value::{Item, Value};
@@ -1314,7 +1315,7 @@ fn render_toml_table(items: &[Item], prefix: &[String], out: &mut String) {
                 if toml_is_section(value) {
                     continue;
                 }
-                let k = toml_key(key.as_deref().unwrap_or(""));
+                let k = quote_key_seg(key.as_deref().unwrap_or(""));
                 out.push_str(&k);
                 out.push_str(" = ");
                 out.push_str(&toml_inline_value(value));
@@ -1341,7 +1342,7 @@ fn render_toml_table(items: &[Item], prefix: &[String], out: &mut String) {
             Value::Map(inner) => {
                 out.push('\n');
                 out.push('[');
-                out.push_str(&toml_path(&path));
+                out.push_str(&key_path_text(&path));
                 out.push_str("]\n");
                 render_toml_table(inner, &path, out);
             }
@@ -1361,7 +1362,7 @@ fn render_toml_table(items: &[Item], prefix: &[String], out: &mut String) {
                         } => {
                             out.push('\n');
                             out.push_str("[[");
-                            out.push_str(&toml_path(&path));
+                            out.push_str(&key_path_text(&path));
                             out.push_str("]]\n");
                             render_toml_table(body, &path, out);
                         }
@@ -1419,7 +1420,7 @@ fn toml_inline_value(value: &Value) -> String {
                 .filter_map(|i| match i {
                     Item::Node { key, value, .. } => Some(format!(
                         "{} = {}",
-                        toml_key(key.as_deref().unwrap_or("")),
+                        quote_key_seg(key.as_deref().unwrap_or("")),
                         toml_inline_value(value)
                     )),
                     Item::Comment(_) => None,
@@ -1451,27 +1452,6 @@ fn toml_float(f: f64) -> String {
             format!("{s}.0")
         }
     }
-}
-
-/// A single key segment: bare if it matches `[A-Za-z0-9_-]+`, else quoted. So is
-/// one that starts like a date: the parser refuses it bare in a `[header]`.
-fn toml_key(s: &str) -> String {
-    if !s.is_empty()
-        && !is_clock_or_date(s.get(..10).unwrap_or(""))
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        s.to_string()
-    } else {
-        encode_basic_string(s)
-    }
-}
-
-fn toml_path(path: &[String]) -> String {
-    path.iter()
-        .map(|s| toml_key(s))
-        .collect::<Vec<_>>()
-        .join(".")
 }
 
 #[cfg(test)]
