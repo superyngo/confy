@@ -1200,6 +1200,9 @@ pub(crate) fn move_nodes(
     on_collision: OnCollision,
 ) -> Result<String, MutateError> {
     let (proj, idx) = walk(syntax, "");
+    if crate::model::slot::stays(&proj.root, sources, target) {
+        return Ok(syntax.to_string());
+    }
     let slot = Slot::new(&proj.root, sources, target).ok_or(MutateError::NotFound)?;
 
     // Destination kind, computed up front (before the capture loop) since

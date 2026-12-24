@@ -134,6 +134,9 @@ pub(super) fn move_nodes(
         return Ok(syntax.to_string());
     }
     let (proj, idx) = walk(syntax, "");
+    if crate::model::slot::stays(&proj.root, sources, target) {
+        return Ok(syntax.to_string());
+    }
     let mut by_path = std::collections::HashMap::new();
     for (p, t) in &idx {
         by_path.entry(p).or_insert(t);

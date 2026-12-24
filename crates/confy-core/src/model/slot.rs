@@ -84,6 +84,35 @@ fn find(siblings: &[Node], step: &Step) -> Option<usize> {
     }
 }
 
+/// Whether the move leaves every row where it is: `sources` are neighbours, in order,
+/// and `target` is beside or between them. Comments between them that are not
+/// sources do not count. Taking such rows out first would join the comments around
+/// them for good.
+pub(crate) fn stays(root: &Node, sources: &[Path], target: &Target) -> bool {
+    let mut node = root;
+    for len in 1..=target.parent.len() {
+        let parent = &target.parent[..len];
+        let Some(next) = node.children.iter().find(|c| c.path == parent) else {
+            return false;
+        };
+        node = next;
+    }
+    let rows = &node.children;
+    let Some(first) = rows.iter().position(|c| Some(&c.path) == sources.first()) else {
+        return false;
+    };
+    let mut left = sources.iter().peekable();
+    let mut end = first;
+    for (i, row) in rows.iter().enumerate().skip(first) {
+        if left.next_if_eq(&&row.path).is_some() {
+            end = i + 1;
+        } else if left.peek().is_none() || !is_comment(row) {
+            break;
+        }
+    }
+    left.peek().is_none() && (first..=end).contains(&target.index.min(rows.len()))
+}
+
 impl Slot {
     /// Describe `target` on the tree that still holds `sources`. `None` when the
     /// destination does not exist or lies inside a source.

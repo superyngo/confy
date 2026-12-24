@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(core): rows cut and pasted back where they were leave the file as it is. The comment above such a row joined the next row's comment, in TOML, YAML and JSON, and blank lines could go; with all rows of a `[[g]]` group or of `a.x = 1` the paste was refused
 - docs: close `B76`, `B74` and `B78` as `D98`–`D100`; record that moving a table away can mix its comment with the next one's (B79)
 - test(web): the panel tests set English first, so they also pass on a computer set to Chinese
 - fix(toml): a comment put into a table stays that table's. Before `[a.t]` it became the section above's, at the end of `a` the last sub-table's, and right above `# about b` it joined that comment. A comment right above a header now also stays with it: a key or table added there, or a key added at the end of `a`, no longer lands between `# about s` and `[a.s]`, and a table can go above such a comment at the top level, which was refused

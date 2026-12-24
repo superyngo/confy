@@ -342,6 +342,9 @@ pub(crate) fn move_nodes(
             .map(|green| SyntaxNode::new_root(green).clone_for_update())
             .map_err(MutateError::Illegal)
     };
+    if crate::model::slot::stays(&proj.root, sources, target) {
+        return Ok(syntax.to_string());
+    }
     // A block collection that loses every row stops being one, and there would be
     // nothing left to insert into: a stand-in row at its end keeps it open.
     let dest = NodeTree::node_at(proj, &target.parent).ok_or(MutateError::NotFound)?;

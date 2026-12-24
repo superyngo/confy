@@ -233,6 +233,61 @@ fn a_toml_list_holding_a_table_moves_whole() {
     );
 }
 
+/// Rows put back where they were: the comments around them do not join, and a group
+/// or dotted table does not go away with its last row.
+#[test]
+fn rows_put_back_in_place_change_nothing() {
+    let key = |k: &str| Seg::Key(k.into());
+    let at = |parent: &[Seg], indexes: std::ops::RangeInclusive<usize>, sources: Vec<Path>| {
+        (parent.to_vec(), indexes, sources)
+    };
+    let (a, b) = (vec![key("a")], vec![key("b")]);
+    let toml = "# a\na = 1\n\n# b\nb = 2\n# c\nc = 3\n";
+    let sections = "k = 1\n# a\n[a]\nx = 1\n# b\n[b]\ny = 1\n";
+    for (format, src, (parent, indexes, sources)) in [
+        (Toml, toml, at(&[], 1..=2, vec![a.clone()])),
+        (Toml, toml, at(&[], 1..=4, vec![a.clone(), b.clone()])),
+        (Toml, sections, at(&[], 2..=3, vec![a.clone()])),
+        (
+            Yaml,
+            "# a\na: 1\n# b\nb: 2\n",
+            at(&[], 1..=2, vec![a.clone()]),
+        ),
+        (
+            Json,
+            "{\n  // a\n  \"a\": 1,\n  // b\n  \"b\": 2\n}\n",
+            at(&[], 1..=2, vec![a.clone()]),
+        ),
+        (
+            Toml,
+            "[[a]]\nx = 1\n",
+            at(&a, 0..=1, vec![vec![key("a"), Seg::Index(0)]]),
+        ),
+        (
+            Toml,
+            "a.x = 1\na.y = 2\n",
+            at(
+                &a,
+                0..=2,
+                vec![vec![key("a"), key("x")], vec![key("a"), key("y")]],
+            ),
+        ),
+    ] {
+        for index in indexes {
+            let mut doc = AnyDocument::from_str_as(src, format).unwrap();
+            let got = doc.apply(Mutation::Move {
+                sources: sources.clone(),
+                target: Target {
+                    parent: parent.clone(),
+                    index,
+                },
+                on_collision: OnCollision::Cancel,
+            });
+            assert_eq!(got.unwrap(), src, "{sources:?} to {index}");
+        }
+    }
+}
+
 // ---- random documents, random selections, random destinations ----
 
 /// A projected row reduced to what a move must preserve: the numbers it holds
@@ -313,11 +368,25 @@ fn moved(n: &Node, picked: &[Path], new: &[Row], target: &Target, late: usize) -
     vec![Row::Data(own, rows)]
 }
 
+/// Whether the picked rows are neighbours but for comments, and `target` is beside
+/// or between them.
+fn in_place(dest: &Node, picked: &[Path], target: &Target) -> bool {
+    let at: Vec<usize> = (0..dest.children.len())
+        .filter(|&i| picked.contains(&dest.children[i].path))
+        .collect();
+    let (Some(&first), Some(&last)) = (at.first(), at.last()) else {
+        return false;
+    };
+    at.len() == picked.len()
+        && (first..=last + 1).contains(&target.index)
+        && (first..=last).all(|i| at.contains(&i) || is_comment(&dest.children[i]))
+}
+
 const CASES: usize = 1500;
 
 fn random_moves(format: DocFormat, seed: u64) {
     let mut rng = Rng(seed);
-    let mut done = 0;
+    let (mut done, mut stayed) = (0, 0);
     for _ in 0..CASES {
         let src = Gen::document(format, 1 + rng.below(1 << 60) as u64);
         let mut doc = AnyDocument::from_str_as(&src, format).unwrap();
@@ -362,6 +431,11 @@ fn random_moves(format: DocFormat, seed: u64) {
             }
         };
         done += 1;
+        if in_place(dest, &picked, &target) {
+            assert_eq!(got, src, "{context}");
+            stayed += 1;
+            continue;
+        }
         assert!(!got.contains('\0'), "{context}\n{got}");
         let sorted = |text: &str| {
             let mut v = ids(text);
@@ -449,6 +523,7 @@ fn random_moves(format: DocFormat, seed: u64) {
         assert!(fits, "{context}\n{got}\nwant {want:?}\nhave {have:?}");
     }
     assert!(done > CASES / 4, "only {done} moves went through");
+    assert!(stayed > 10, "only {stayed} moves back in place");
 }
 
 #[test]
