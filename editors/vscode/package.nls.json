@@ -1,0 +1,13 @@
+{
+  "confy.openTextBeside": "confy: Open Text Editor to the Side",
+  "confy.openWithConfy": "Open with confy",
+  "confy.reopenAsText": "confy: Reopen as Text Editor",
+  "confy.saveAsConvert": "confy: Save As / Convert…",
+  "confy.help": "confy: Help",
+  "confy.about": "confy: About",
+  "confy.themeAuto": "Auto (Follow VS Code)",
+  "confy.themeLight": "Light",
+  "confy.themeDark": "Dark",
+  "confy.language": "confy: Language / 語言",
+  "confy.theme": "confy: Theme"
+}

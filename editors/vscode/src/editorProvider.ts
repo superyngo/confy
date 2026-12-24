@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { HostToWebview, WebviewToHost } from "../../../web/vscode-protocol.js";
 
 import { formatFromName } from "./formatFromName.js";
+import { mergeEdit } from "./mergeEdit.js";
 import { createWriteQueue } from "./writeQueue.js";
 
 function basename(uri: vscode.Uri): string {
@@ -129,11 +130,19 @@ export class ConfyEditorProvider implements vscode.CustomTextEditorProvider {
           break;
         }
         case "edit":
-          void writes.run(() =>
-            this.applyWebviewEdit(document, msg.text, (t) => {
-              webviewText = t;
-            }, postText),
-          );
+          void writes.run(async () => {
+            // A `text-changed` crossed this edit on its way: the webview has
+            // since reloaded, so it must be told the outcome in any case.
+            const crossed = msg.base !== webviewText;
+            // Before the await: the change event must already see this as an echo.
+            webviewText = msg.text;
+            const applied = await this.applyWebviewEdit(document, msg.base, msg.text);
+            if (crossed || !applied) webviewText = null;
+            // Posts only when the document differs from what the webview holds
+            // (a merge, a refusal, or the crossing above).
+            clearTimeout(debounce);
+            postText();
+          });
           break;
         case "request-undo":
           void vscode.commands.executeCommand("undo");
@@ -166,41 +175,50 @@ export class ConfyEditorProvider implements vscode.CustomTextEditorProvider {
     });
   }
 
-  // Apply a webview serialize() to the TextDocument, replacing only the
-  // changed span (common prefix/suffix trim) so a side-by-side text editor's
-  // cursor and scroll survive confy edits.
+  // Apply a webview serialize() to the TextDocument, replacing only the span
+  // the webview changed, so a side-by-side text editor's cursor and scroll
+  // survive confy edits — and so does text the webview has not seen yet
+  // (`mergeEdit.ts`). False when the edit could not be applied.
   private async applyWebviewEdit(
     document: vscode.TextDocument,
+    base: string,
     text: string,
-    markKnown: (t: string) => void,
-    resync: () => void,
-  ): Promise<void> {
-    const old = document.getText();
-    if (old === text) return;
-    // Before the await: the change event must already see this as an echo.
-    markKnown(text);
-    let start = 0;
-    const maxStart = Math.min(old.length, text.length);
-    while (start < maxStart && old[start] === text[start]) start++;
-    let endOld = old.length;
-    let endNew = text.length;
-    while (endOld > start && endNew > start && old[endOld - 1] === text[endNew - 1]) {
-      endOld--;
-      endNew--;
+  ): Promise<boolean> {
+    const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+    for (;;) {
+      const version = document.version;
+      const merged = mergeEdit(base, document.getText(), text, eol);
+      if (merged.kind === "none") return true;
+      if (merged.kind === "conflict") break;
+      const { start, end, insert } = merged.edit;
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        document.uri,
+        new vscode.Range(document.positionAt(start), document.positionAt(end)),
+        insert,
+      );
+      if (await vscode.workspace.applyEdit(edit)) return true;
+      // VS Code refuses an edit computed against an older version: merge again
+      // with the newer text. Any other refusal (readonly file, …) is final.
+      if (document.version === version) break;
     }
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(
-      document.uri,
-      new vscode.Range(document.positionAt(start), document.positionAt(endOld)),
-      text.slice(start, endNew),
+    void this.offerRefusedText(document, text);
+    return false;
+  }
+
+  // The document kept its own text; the webview is about to be reloaded from
+  // it, so what the user had there must stay reachable.
+  private async offerRefusedText(document: vscode.TextDocument, text: string): Promise<void> {
+    const action = await vscode.window.showWarningMessage(
+      `confy: your edit to ${basename(document.uri)} was not applied, because the file changed in the same place.`,
+      "Open My Version",
     );
-    const ok = await vscode.workspace.applyEdit(edit);
-    if (!ok) {
-      // Rejected (readonly file, concurrent conflicting edit, …): the webview
-      // now holds text the document doesn't. Force a resync back to reality.
-      markKnown(" never-matches ");
-      resync();
-    }
+    if (!action) return;
+    const mine = await vscode.workspace.openTextDocument({
+      content: text,
+      language: document.languageId,
+    });
+    await vscode.window.showTextDocument(mine, { preview: false });
   }
 
   // Convert (or same-format save-a-copy) output: the destination pick is the

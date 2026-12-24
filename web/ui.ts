@@ -1421,6 +1421,9 @@ function send(i: Intent) {
 // Session (expansion + cursor restored by path).
 let hostInitiated = false; // reloading from host text — don't echo it back
 let lastNotifyText: string | null = null;
+// The text the host and this webview last agreed on, exactly as it crossed the
+// channel (`serialize()` need not reproduce it) — the `base` of the next `edit`.
+let hostText = "";
 // (hostDirty / staleTree are declared up near `const VSHOST` — render() reads
 // hostDirty and sits above this block in module-scope order.)
 
@@ -1448,7 +1451,8 @@ function notifyHost() {
   if (hostInitiated || staleTree) return;
   hostDirty = true;
   document.body.classList.toggle("dirty", true);
-  post({ type: "edit", text });
+  post({ type: "edit", base: hostText, text });
+  hostText = text;
 }
 
 // Expansion + cursor survive a text-changed reload by path. A branch row is
@@ -1510,6 +1514,7 @@ function reloadFromHost(text: string, format: ConfigFormat, name: string | null)
     hostInitiated = false;
   }
   if (session !== before) {
+    hostText = text;
     staleTree = false;
     restoreTreeState(saved);
     rearmRawWriteAfterReload();
@@ -1536,6 +1541,7 @@ function handleHostMsg(msg: HostToWebview) {
       hostInitiated = true;
       try {
         openText(msg.text, msg.format, null, msg.name);
+        hostText = msg.text;
         notifyHost();
       } finally {
         hostInitiated = false;

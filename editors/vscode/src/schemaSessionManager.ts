@@ -18,8 +18,10 @@ export interface DocSyncResult {
 }
 
 interface ManagedDoc {
-  session: ConfySessionHandle;
+  /** Undefined until the text has parsed once: a file can be opened broken. */
+  session: ConfySessionHandle | undefined;
   fsPath: string;
+  format: string;
   generation: number;
 }
 
@@ -45,16 +47,26 @@ export class SchemaSessionManager {
   }
 
   async open(key: string, fsPath: string, text: string, format: string): Promise<DocSyncResult> {
-    const session = new this.SessionCtor(text, format);
-    const doc: ManagedDoc = { session, fsPath, generation: 0 };
+    const doc: ManagedDoc = { session: undefined, fsPath, format, generation: 0 };
     this.docs.set(key, doc);
-    return this.syncSchema(key, doc, session.snapshot());
+    return this.start(key, doc, text);
+  }
+
+  private async start(key: string, doc: ManagedDoc, text: string): Promise<DocSyncResult> {
+    try {
+      doc.session = new this.SessionCtor(text, doc.format);
+    } catch {
+      // Not valid yet; `reparse` tries again on the next edit.
+      return { violations: [], loadError: undefined, invalidSyntax: true };
+    }
+    return this.syncSchema(key, doc, doc.session, doc.session.snapshot());
   }
 
   async reparse(key: string, text: string): Promise<DocSyncResult | undefined> {
     const doc = this.docs.get(key);
     if (!doc) return undefined;
     doc.generation += 1;
+    if (!doc.session) return this.start(key, doc, text);
     let snap: SessionSnapshot & { error?: string };
     try {
       snap = doc.session.dispatch({ ApplyReplace: { path: [], text } }) as SessionSnapshot & { error?: string };
@@ -70,22 +82,27 @@ export class SchemaSessionManager {
       // displaying drifted ranges (spec §"Error handling", Q7).
       return { violations: [], loadError: undefined, invalidSyntax: true };
     }
-    return this.syncSchema(key, doc, snap);
+    return this.syncSchema(key, doc, doc.session, snap);
   }
 
   outline(key: string): OutlineNode[] | undefined {
-    return this.docs.get(key)?.session.outline();
+    return this.docs.get(key)?.session?.outline();
   }
 
   schemaHint(key: string, path: Path): EditHint | undefined {
-    return this.docs.get(key)?.session.schema_hint(path);
+    return this.docs.get(key)?.session?.schema_hint(path);
   }
 
   close(key: string): void {
     this.docs.delete(key);
   }
 
-  private async syncSchema(key: string, doc: ManagedDoc, snap: SessionSnapshot): Promise<DocSyncResult> {
+  private async syncSchema(
+    key: string,
+    doc: ManagedDoc,
+    session: ConfySessionHandle,
+    snap: SessionSnapshot,
+  ): Promise<DocSyncResult> {
     const detected = snap.schema_fetch_request;
     if (detected) {
       const generation = doc.generation;
@@ -96,14 +113,14 @@ export class SchemaSessionManager {
       const stillCurrent = this.docs.get(key) === doc && doc.generation === generation;
       if (stillCurrent) {
         try {
-          snap = doc.session.dispatch({ SchemaLoaded: { source: detected, text } }) as SessionSnapshot;
+          snap = session.dispatch({ SchemaLoaded: { source: detected, text } }) as SessionSnapshot;
         } catch (err) {
           console.error("[confy-vscode] schema session SchemaLoaded dispatch failed", err);
         }
       }
     }
     return {
-      violations: doc.session.schema_violations(),
+      violations: session.schema_violations(),
       loadError: snap.schema_status?.load_error,
       invalidSyntax: false,
     };

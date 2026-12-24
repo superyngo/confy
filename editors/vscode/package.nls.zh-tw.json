@@ -1,0 +1,13 @@
+{
+  "confy.openTextBeside": "confy：在旁邊開啟文字編輯器",
+  "confy.openWithConfy": "用 confy 開啟",
+  "confy.reopenAsText": "confy：改用文字編輯器開啟",
+  "confy.saveAsConvert": "confy：另存新檔／轉換格式…",
+  "confy.help": "confy：說明",
+  "confy.about": "confy：關於",
+  "confy.themeAuto": "自動（跟隨 VS Code）",
+  "confy.themeLight": "淺色",
+  "confy.themeDark": "深色",
+  "confy.language": "confy：語言 / Language",
+  "confy.theme": "confy：主題"
+}

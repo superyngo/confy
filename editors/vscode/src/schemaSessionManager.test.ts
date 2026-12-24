@@ -93,6 +93,26 @@ test("reparse() with invalid syntax reports invalidSyntax and skips schema sync"
   assert.strictEqual(readCalls, 0);
 });
 
+test("a file opened broken starts working once its text is valid", async () => {
+  let reads = 0;
+  const StrictCtor = class extends FakeSession {
+    constructor(text: string, format: string) {
+      if (text.includes("broken")) throw new Error("parse error");
+      super(text, format);
+    }
+  } as unknown as ConfySessionCtor;
+  const manager = new SchemaSessionManager(StrictCtor, deps({ readFile: async () => { reads++; return "{}"; } }));
+  const opened = await manager.open("doc1", "/proj/app.toml", "#:schema ./s.json\nbroken", "toml");
+  assert.strictEqual(opened.invalidSyntax, true);
+  assert.strictEqual(manager.outline("doc1"), undefined);
+  assert.strictEqual((await manager.reparse("doc1", "#:schema ./s.json\nbroken too"))?.invalidSyntax, true);
+  assert.strictEqual(reads, 0);
+  assert.strictEqual((await manager.reparse("doc1", "#:schema ./s.json\nport=1\n"))?.invalidSyntax, false);
+  assert.strictEqual(reads, 1, "the schema is fetched on the first valid text");
+  manager.close("doc1");
+  assert.strictEqual(await manager.reparse("doc1", "port=1\n"), undefined);
+});
+
 test("reparse() on an unknown key returns undefined", async () => {
   const manager = new SchemaSessionManager(FakeCtor, deps());
   const result = await manager.reparse("never-opened", "port=1\n");

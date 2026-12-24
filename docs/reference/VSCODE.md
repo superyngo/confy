@@ -84,7 +84,9 @@ webview panel (`ConfyEditorProvider.postToActive`, tracked alongside `activeDocu
 two native submenus (`contributes.submenus`): **language** (id `confy.language`, two entries
 `confy.langEnglish`/`confy.langZhTw`) and **theme** (id `confy.theme`, three entries
 `confy.themeAuto`/`confy.themeLight`/`confy.themeDark`) — all five hidden from the command
-palette, picking directly with no intermediate QuickPick. Save As / Convert also has a
+palette, picking directly with no intermediate QuickPick. Command and submenu titles come from
+`package.nls.json` / `package.nls.zh-tw.json` and follow VS Code's display language, not confy's
+own language choice. Save As / Convert also has a
 keyboard shortcut, **⇧⌘S / Ctrl-Shift-S**, contributed as `contributes.keybindings` (`when:
 activeCustomEditorId == 'confy.editor'`) rebinding it straight to `confy.saveAsConvert`.
 This is an extension-side rebind, not a webview `keydown` intercept: the workbench's
@@ -126,7 +128,7 @@ the mode is `"auto"`. The persisted choice rides back on every `init` (same prin
 | host→webview | `schema-url { text }` | Response to `read-schema-url`: remote `$schema` contents fetched by the host |
 | host→webview | `schema-url-error { message }` | Response to `read-schema-url`: error message if remote schema fetch fails |
 | webview→host | `ready` | Boot handshake |
-| webview→host | `edit { text }` | A Session mutation happened: `text` is `session.serialize()`. The host applies it as a minimal-span `WorkspaceEdit` (common prefix/suffix trim) — VS Code's dirty/undo/save machinery takes over from there |
+| webview→host | `edit { base, text }` | A Session mutation happened: `text` is `session.serialize()`, `base` the text the edit started from. The host applies the span between the two as a minimal `WorkspaceEdit` (see **Concurrent edits** below) — VS Code's dirty/undo/save machinery takes over from there |
 | webview→host | `request-undo` / `request-redo` | Webview keyboard/toolbar undo/redo forward to the workbench, which owns the text document's stacks |
 | webview→host | `request-save` | Webview Save / ⌘S → workbench save |
 | webview→host | `convert-save { suggestedName, text }` | Convert (or same-format save-a-copy) output: the destination pick is the host's job — it shows a save dialog (`editorProvider.ts`'s `convertSave`) and writes the file |
@@ -155,6 +157,21 @@ hold — set on `ready`'s `init` reply, on every received `edit`, and on every p
 `text-changed`). An `onDidChangeTextDocument` whose result equals `webviewText` is the
 echo of the host's own `applyEdit` and is not posted back — this is what lets a shared
 `TextDocument` avoid an infinite edit↔text-changed loop.
+
+**Concurrent edits.** The document can change while the webview does not know yet: inside
+the 150ms debounce, or when a `text-changed` and an `edit` cross on the channel. `mergeEdit`
+(`editors/vscode/src/mergeEdit.ts`) therefore compares both sides with the edit's `base`:
+
+- The document still equals `base`: the edit applies as it is.
+- The two changes are apart: the webview's change is applied to the newer document, and the
+  merged text goes back as `text-changed`.
+- They overlap or adjoin: the document keeps its text, the webview reloads from it, and a
+  warning offers **Open My Version**, an untitled document holding the webview's text.
+
+VS Code refuses an edit computed against an older document version; the host then merges
+again with the newer text. Texts are compared in the document's own line ending, because VS
+Code normalizes what it inserts. The merge is textual, so two separate edits can still add
+up to an invalid document (the same key added twice); the stale-tree pause covers that.
 
 **Edit-mode gating eliminates the M1 add→Esc wart.** The webview's `notifyHost` defers
 posting `edit` while `Mode::Edit` is active: an `a`-add's immediate Insert never reaches

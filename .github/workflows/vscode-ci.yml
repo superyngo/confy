@@ -10,11 +10,13 @@ on:
     paths:
       - "editors/vscode/**"
       - "web/types.ts" # type-imported by the extension
+      - "web/vscode-protocol.ts" # shared message types
       - ".github/workflows/vscode-ci.yml"
   pull_request:
     paths:
       - "editors/vscode/**"
       - "web/types.ts" # type-imported by the extension
+      - "web/vscode-protocol.ts" # shared message types
       - ".github/workflows/vscode-ci.yml"
 
 jobs:

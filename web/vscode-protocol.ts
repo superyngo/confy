@@ -49,7 +49,10 @@ export type WebviewToHost =
   // A Session mutation happened: `text` is session.serialize(). The host
   // applies it to the TextDocument as a minimal WorkspaceEdit — VS Code's
   // dirty/undo/save machinery takes over from there.
-  | { type: "edit"; text: string }
+  // `base` is the text the edit started from (the last `init`/`text-changed`
+  // or the previous `edit`), so the host can tell the edit apart from a
+  // document change the webview has not received yet.
+  | { type: "edit"; base: string; text: string }
   // Webview keyboard/toolbar undo/redo/save forward to the workbench, which
   // owns the text document's stacks.
   | { type: "request-undo" }

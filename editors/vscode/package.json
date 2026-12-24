@@ -54,30 +54,30 @@
     "commands": [
       {
         "command": "confy.openTextBeside",
-        "title": "confy: Open Text Editor to the Side",
+        "title": "%confy.openTextBeside%",
         "icon": "$(split-horizontal)"
       },
       {
         "command": "confy.openWithConfy",
-        "title": "Open with confy",
+        "title": "%confy.openWithConfy%",
         "icon": "$(list-tree)"
       },
       {
         "command": "confy.reopenAsText",
-        "title": "confy: Reopen as Text Editor",
+        "title": "%confy.reopenAsText%",
         "icon": "$(go-to-file)"
       },
       {
         "command": "confy.saveAsConvert",
-        "title": "confy: Save As / Convert…"
+        "title": "%confy.saveAsConvert%"
       },
       {
         "command": "confy.help",
-        "title": "confy: Help"
+        "title": "%confy.help%"
       },
       {
         "command": "confy.about",
-        "title": "confy: About"
+        "title": "%confy.about%"
       },
       {
         "command": "confy.langEnglish",
@@ -89,25 +89,25 @@
       },
       {
         "command": "confy.themeAuto",
-        "title": "Auto (Follow VS Code)"
+        "title": "%confy.themeAuto%"
       },
       {
         "command": "confy.themeLight",
-        "title": "Light"
+        "title": "%confy.themeLight%"
       },
       {
         "command": "confy.themeDark",
-        "title": "Dark"
+        "title": "%confy.themeDark%"
       }
     ],
     "submenus": [
       {
         "id": "confy.language",
-        "label": "confy: Language / 語言"
+        "label": "%confy.language%"
       },
       {
         "id": "confy.theme",
-        "label": "confy: Theme"
+        "label": "%confy.theme%"
       }
     ],
     "menus": {
