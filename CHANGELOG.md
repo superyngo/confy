@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- docs: close the web rows in the backlog, `B29`, `B30`, `B32` and `B36`–`B40` as `D73`–`D80`; the Android check of `B32` stays under Pending verification
 - fix(web): eight small faults in the browser, desktop and touch views. Opening a file while a schema loads no longer turns schemas off; a schema that arrives late no longer wipes the edit pop-up; Android "Open with" opens the same file a second time; clearing a search removes the "Empty document" hint; number fields stop piling up listeners; the breadcrumb follows the cursor after its menu is dismissed; `SETTINGS.JSON` opens as JSON, in VS Code as well; and the search box empties for a new file, while a VS Code reload keeps the search (B29, B30, B32, B36–B40)
 - fix(vscode): a confy edit keeps text typed next to it in the same moment. The edit now carries the text it started from, so the host merges it into the newer document instead of reverting what confy had not received yet. When both sides changed the same place, the file keeps its text and a warning opens confy's version in an untitled document. Schema warnings also start once a file opened with a syntax error is corrected, and the "…" menu titles follow VS Code's display language (`package.nls.json`, `package.nls.zh-tw.json`). VS Code CI also runs when `web/vscode-protocol.ts` changes (B27, B26, B1)
 - docs: close the VS Code rows in the backlog, `B27`, `B26` and `B1` as `D70`–`D72`
