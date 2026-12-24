@@ -9,16 +9,16 @@ use super::dotted_table::{
     is_headerless_table, replace_dotted_table, replace_inline_dotted_table, strip_key_prefix,
 };
 use super::keys::{key_path_text, mend_key};
-use super::move_paste::trivia_tokens;
+use super::move_paste::{joins_a_comment, own_header, own_section_end, trivia_tokens};
 use super::rename::is_key_seg;
 use super::tree_nav::{
     comment_block_range, comment_block_range_in, extend_over_newline_in, is_header, is_scalar_kind,
-    next_is_header, node_at, resolve_insert_at, retract_over_line_indent,
+    next_is_header, node_at, node_start_root_index, resolve_insert_at, retract_over_line_indent,
 };
 
 use crate::model::cst_project::{header_path, walk, CstIndex, Target};
 use crate::model::document::{MutateError, Target as InsTarget};
-use crate::model::node::{Node, NodeKind, Seg};
+use crate::model::node::{Format, Node, NodeKind, Seg};
 use std::collections::HashSet;
 use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -1183,21 +1183,40 @@ pub(crate) fn insert_comment(
             ));
         }
     }
+    let in_table = matches!(parent.kind, NodeKind::Table);
+    // A table of only `[a.s]` sections is not one: its comments go above those.
+    let members = match in_table && matches!(target.parent.last(), Some(Seg::Key(_))) {
+        true => table_member_spans(&idx, &target.parent),
+        false => Vec::new(),
+    };
+    let only_sections =
+        !members.is_empty() && members.iter().all(|s| matches!(s, MemberSpan::Section(_)));
     // A synthetic `[T/D]` table holds no comments: a comment pasted "into" it
     // lands at the scope level directly above the table's first member, as an
     // independent node.
-    let dotted_anchor = if matches!(parent.kind, NodeKind::Table)
-        && is_headerless_table(&idx, &proj.root, &target.parent)
-    {
-        dotted_member_entries(&idx, &target.parent)
-            .first()
-            .map(|e| e.index())
-    } else {
-        None
-    };
-    let at = match dotted_anchor {
-        Some(i) => i,
-        None => resolve_insert_at(tree, &proj.root, &idx, target)?,
+    let dotted_anchor =
+        if in_table && !only_sections && is_headerless_table(&idx, &proj.root, &target.parent) {
+            dotted_member_entries(&idx, &target.parent)
+                .first()
+                .map(|e| e.index())
+        } else {
+            None
+        };
+    let (at, apart) = match dotted_anchor {
+        Some(i) => (i, false),
+        None if in_table => table_comment_at(tree, &proj.root, &idx, parent, target)?,
+        None => {
+            let at = resolve_insert_at(tree, &proj.root, &idx, target)?;
+            // Touching `[p.q]`, it would be a comment of `p`.
+            let first = idx.iter().find_map(|(_, t)| match t {
+                Target::Header(h) | Target::AotEntry(h) => Some(h),
+                _ => None,
+            });
+            let apart = first.is_some_and(|h| {
+                header_path(h).len() > 1 && touching_comment_start(h, |_| true) == at
+            });
+            (at, apart)
+        }
     };
     // `# …\n` per line, so each comment lands on its own line before the anchor.
     let mut frag_text = if text.ends_with('\n') {
@@ -1205,10 +1224,7 @@ pub(crate) fn insert_comment(
     } else {
         format!("{text}\n")
     };
-    // Appending into a table scope right before an outer header: add a blank line
-    // so the comment trails THIS table (projection's blank-line rule) instead of
-    // becoming the next section's leading comment.
-    if matches!(parent.kind, NodeKind::Table) && next_is_header(tree, at) {
+    if apart {
         frag_text.push('\n');
     }
     let frag = crate::model::toml_parse::parse(&frag_text)
@@ -1220,6 +1236,78 @@ pub(crate) fn insert_comment(
     }
     tree.splice_children(at..at, els);
     Ok(())
+}
+
+/// Where a comment put into the table `parent` is still that table's, and whether a
+/// blank line has to follow it. A comment touching a header belongs to the parent of
+/// that header, any other one to the section above.
+fn table_comment_at(
+    tree: &SyntaxNode,
+    root: &Node,
+    idx: &CstIndex,
+    parent: &Node,
+    target: &InsTarget,
+) -> Result<(usize, bool), MutateError> {
+    let is_table = |c: &Node| {
+        matches!(c.kind, NodeKind::Table | NodeKind::ArrayOfTables) && c.format != Format::Dotted
+    };
+    let own = own_header(idx, &target.parent);
+    let rows = &parent.children;
+    let append = target.index >= rows.len();
+    // Below the last sub-table there is no place that is still the parent's.
+    let index = match (append, &own) {
+        (false, _) => target.index,
+        (true, None) => rows.iter().rposition(is_table).unwrap_or(rows.len()),
+        (true, Some(own)) => rows
+            .iter()
+            .position(|c| {
+                is_table(c) && node_start_root_index(idx, c).is_some_and(|i| i > own.index())
+            })
+            .unwrap_or(rows.len()),
+    };
+    let target = InsTarget {
+        parent: target.parent.clone(),
+        index,
+    };
+    let mut at = resolve_insert_at(tree, root, idx, &target)?;
+    if append && next_is_header(tree, at) {
+        if let Some(header) = tree
+            .children_with_tokens()
+            .nth(at)
+            .and_then(|e| e.into_node())
+        {
+            at = touching_comment_start(&header, |_| true);
+        }
+    }
+    let Some(own) = own else {
+        return Ok((at, false));
+    };
+    let below = |h: &&SyntaxNode| h.index() > own.index();
+    let next = idx.iter().find_map(|(_, t)| match t {
+        Target::Header(h) | Target::AotEntry(h) => Some(h).filter(below),
+        _ => None,
+    });
+    let past_own = next.is_some_and(|n| at > n.index()) || at < own.index();
+    let has_own_header = |c: &Node| {
+        idx.iter()
+            .any(|(p, t)| *p == c.path && matches!(t, Target::Header(_) | Target::AotGroup))
+    };
+    if past_own {
+        if rows
+            .get(index)
+            .is_some_and(|c| !is_table(c) || has_own_header(c))
+        {
+            return Ok((at, false));
+        }
+        at = own_section_end(tree, &own);
+        return Ok((at, joins_a_comment(tree, at)));
+    }
+    let apart = match next.filter(|n| n.index() == at) {
+        // Below a comment that touches the header, it becomes a part of that one.
+        Some(n) => touching_comment_start(n, |_| true) == at,
+        None => append && joins_a_comment(tree, at),
+    };
+    Ok((at, apart))
 }
 
 /// Toggle the node at `path` between live and commented-out. A live entry becomes a

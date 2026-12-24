@@ -45,7 +45,16 @@ pub(crate) fn insert(
     suggested_key: Option<&str>,
 ) -> Result<(), MutateError> {
     let (proj, idx) = walk(tree, "");
-    insert_with(tree, &proj, idx, target, toml, on_collision, suggested_key)
+    insert_with(
+        tree,
+        &proj,
+        idx,
+        target,
+        toml,
+        on_collision,
+        suggested_key,
+        false,
+    )
 }
 
 /// `idx` is taken **by value**: the index is dropped before the ROOT splice at
@@ -55,6 +64,9 @@ pub(crate) fn insert(
 /// **95 ms of a 95 ms call** (the resolution work above it totals ~52 µs).
 /// Owning the index is what makes dropping it here possible; every caller has
 /// one to give.
+///
+/// `below_comment`: keep a slot between a comment and a header, see `move_nodes`.
+#[allow(clippy::too_many_arguments)]
 fn insert_with(
     tree: &SyntaxNode,
     proj: &NodeTree,
@@ -63,6 +75,7 @@ fn insert_with(
     toml: &str,
     on_collision: OnCollision,
     suggested_key: Option<&str>,
+    below_comment: bool,
 ) -> Result<(), MutateError> {
     let frag_text = if toml.ends_with('\n') {
         toml.to_string()
@@ -148,6 +161,7 @@ fn insert_with(
                 &entries.concat(),
                 on_collision,
                 None,
+                below_comment,
             );
         }
     }
@@ -246,6 +260,12 @@ fn insert_with(
         }
     });
 
+    // A comment that touches a sub-table's header goes with it: nothing lands between.
+    let index = match !below_comment && touching_row(tree, &idx, parent, target.index) {
+        true => target.index - 1,
+        false => target.index,
+    };
+
     // A header-less **multi-entry** fragment (a copied `[T/D]` table block, whose
     // members are several flat dotted entries) is inserted one entry at a time, so the
     // dotted prefix and the per-leaf collision check apply to each member — a single
@@ -290,6 +310,7 @@ fn insert_with(
                 &entry_text,
                 on_collision,
                 None,
+                below_comment,
             )?;
         }
         return Ok(());
@@ -367,24 +388,28 @@ fn insert_with(
                 && c.format != Format::Dotted
         })
         .map_or(parent.children.len(), |i| own_start + i);
+    let split = match below_comment && !has_header && index == split {
+        true => split,
+        false => split - usize::from(touching_row(tree, &idx, parent, split)),
+    };
     let parent_is_table = matches!(parent.kind, NodeKind::Table);
     // A table put right after the last of those rows goes above the own header.
-    let above_own = has_header && own_start > 0 && target.index == own_start;
+    let above_own = has_header && own_start > 0 && index == own_start;
     let eff_index = if !parent_is_table || above_own {
-        target.index
+        index
     } else if !has_header {
-        target.index.clamp(own_start, split)
-    } else if target.index < own_start {
-        target.index
+        index.clamp(own_start, split)
+    } else if index < own_start {
+        index
     } else {
-        target.index.max(split)
+        index.max(split)
     };
     // Carry the dotted ancestor prefix onto the key *before* the collision check, so
     // an Overwrite/splice keeps the destination prefix. Collision is decided on
     // `frag_segs` (the key relative to the parent), which equals the leaf's projected
     // path tail regardless of how the key is written.
     if !parent_is_table {
-        check_partition(parent, &frag, eff_index)?;
+        check_partition(split, has_header, eff_index.min(parent.children.len()))?;
     }
     // The headers of a table already carry the whole path.
     if !has_header && !dotted_prefix.is_empty() {
@@ -513,7 +538,8 @@ fn insert_with(
     for e in &els {
         e.detach();
     }
-    let holds_below = before_first_header || (parent_is_table && next_is_header(tree, at));
+    let holds_below =
+        before_first_header || ((parent_is_table || has_header) && joins_a_comment(tree, at));
     if holds_below && ends_in_comment(&frag_text) {
         els.extend(trivia_tokens("\n"));
     }
@@ -565,8 +591,30 @@ fn entry_texts(frag: &SyntaxNode) -> Vec<String> {
     texts
 }
 
+/// Whether row `index` of `parent` is a sub-table with a comment touching its header,
+/// which is then the row above.
+fn touching_row(tree: &SyntaxNode, idx: &CstIndex, parent: &Node, index: usize) -> bool {
+    let (Some(above), Some(table)) = (
+        index.checked_sub(1).and_then(|i| parent.children.get(i)),
+        parent.children.get(index),
+    ) else {
+        return false;
+    };
+    if !matches!(above.kind, NodeKind::Comment(_)) {
+        return false;
+    }
+    let header = node_start_root_index(idx, table)
+        .and_then(|i| tree.children_with_tokens().nth(i))
+        .and_then(|e| e.into_node())
+        .filter(super::tree_nav::is_header);
+    let (Some(header), Some(comment)) = (header, node_start_root_index(idx, above)) else {
+        return false;
+    };
+    (touching_comment_start(&header, |_| true)..header.index()).contains(&comment)
+}
+
 /// The header that opens the section of the table or `[[…]]` entry at `path`.
-fn own_header(idx: &CstIndex, path: &[Seg]) -> Option<SyntaxNode> {
+pub(crate) fn own_header(idx: &CstIndex, path: &[Seg]) -> Option<SyntaxNode> {
     idx.iter()
         .filter(|(p, _)| p == path)
         .find_map(|(_, t)| match t {
@@ -587,7 +635,7 @@ fn rows_start(idx: &CstIndex, node: &Node) -> Option<usize> {
 }
 
 /// The ROOT-child index past the last key of the section `header` opens.
-fn own_section_end(tree: &SyntaxNode, header: &SyntaxNode) -> usize {
+pub(crate) fn own_section_end(tree: &SyntaxNode, header: &SyntaxNode) -> usize {
     let last = header
         .siblings(Direction::Next)
         .take_while(|n| n == header || n.kind() == SyntaxKind::ENTRY)
@@ -719,40 +767,15 @@ pub(crate) fn unpack_inline_table(value_text: &str) -> Option<Vec<String>> {
 /// (sub-`[table]` / `[[aot]]`). A `[table]`/`[[aot]]` header placed before the
 /// keys that follow it would capture them; a plain key after a header would be
 /// re-keyed into that section. So a header-like fragment may only land at index
-/// `>= split`, a leaf-like one only at index `<= split`, where `split` is the
-/// parent's first sub-table/AoT child index (or `len` when it has none).
-pub(crate) fn check_partition(
-    parent: &Node,
-    frag: &SyntaxNode,
-    index: usize,
-) -> Result<(), MutateError> {
-    use crate::model::node::NodeKind;
-    let len = parent.children.len();
-    // Clamp the append sentinel (callers pass an out-of-range index to mean "end").
-    let index = index.min(len);
-    // A `[T/D]` dotted table is not a capturing header (it opens no scope), so it
-    // is not a partition boundary — a scalar may sit after it.
-    let split = parent
-        .children
-        .iter()
-        .position(|c| {
-            matches!(c.kind, NodeKind::Table | NodeKind::ArrayOfTables)
-                && c.format != Format::Dotted
-        })
-        .unwrap_or(len);
-    let header_like = frag.descendants().any(|n| {
-        matches!(
-            n.kind(),
-            SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-        )
-    });
-    if header_like {
-        if index < split {
-            return Err(MutateError::Illegal(
-                "a table here would capture the keys below it".into(),
-            ));
-        }
-    } else if index > split {
+/// `>= split`, a leaf-like one only at index `<= split`, where `split` is the first
+/// row of the header region (or the row count when it has none).
+fn check_partition(split: usize, header_like: bool, index: usize) -> Result<(), MutateError> {
+    if header_like && index < split {
+        return Err(MutateError::Illegal(
+            "a table here would capture the keys below it".into(),
+        ));
+    }
+    if !header_like && index > split {
         return Err(MutateError::Illegal(
             "a key here would be captured by the table above it".into(),
         ));
@@ -1333,7 +1356,7 @@ pub(crate) fn move_nodes(
     let tree = crate::model::toml_parse::parse(&delete_many(syntax, sources)?)
         .into_syntax()
         .clone_for_update();
-    let walked = walk(&tree, "").0;
+    let (walked, new_idx) = walk(&tree, "");
     let start = slot.locate(&walked.root).ok_or(MutateError::NotFound)?;
     let dest = node_at(&walked.root, &start.parent).ok_or(MutateError::NotFound)?;
     let is_element = |c: &Node| !matches!(c.kind, NodeKind::Comment(_));
@@ -1342,6 +1365,16 @@ pub(crate) fn move_nodes(
         .filter(|c| is_element(c))
         .count();
     let rows_after = dest.children.len() - start.index;
+    // A comment that touches the next header only now that a source is gone was about
+    // that source: the slot below it stays below it.
+    let below_comment = touching_row(&tree, &new_idx, dest, start.index) && {
+        let next = dest.children[start.index].path.last();
+        let rows = node_at(&proj.root, &target.parent).ok_or(MutateError::NotFound)?;
+        let was = rows.children.iter().position(|c| c.path.last() == next);
+        !was.is_some_and(|i| touching_row(syntax, &idx, rows, i))
+    };
+    // A live index makes every splice below slow, see `insert_with`.
+    drop(new_idx);
 
     for (i, (frag, frag_key)) in frags.into_iter().enumerate() {
         let (proj2, idx2) = walk(&tree, "");
@@ -1400,6 +1433,7 @@ pub(crate) fn move_nodes(
                 &frag,
                 on_collision,
                 frag_key.as_deref(),
+                below_comment,
             )?;
         }
     }

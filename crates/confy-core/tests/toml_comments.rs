@@ -548,6 +548,108 @@ fn a_table_put_into_a_dotted_table_with_sections_is_named_once() {
     );
 }
 
+fn comment(src: &str, parent: &str, index: usize) -> String {
+    let m = Mutation::InsertComment {
+        target: Target {
+            parent: path(parent),
+            index,
+        },
+        text: "# new".into(),
+    };
+    apply(src, m).unwrap()
+}
+
+/// Touching a header, a comment belongs to the parent of that header; with a blank
+/// line below it, to the section above.
+#[test]
+fn a_comment_put_into_a_table_is_that_tables() {
+    let put = |src: &str, line: &str, text: &str| src.replacen(line, &format!("{text}{line}"), 1);
+    let two = "[a]\nx = 1\n[a.s]\ny = 1\n[a.t]\nz = 1\n[b]\nw = 1\n";
+    for (index, line, text) in [
+        (0, "x = 1\n", "# new\n"),
+        (1, "[a.s]\n", "# new\n\n"),
+        (2, "[a.t]\n", "# new\n"),
+        (3, "[a.s]\n", "# new\n\n"),
+    ] {
+        assert_eq!(comment(two, "a", index), put(two, line, text));
+    }
+    assert_eq!(comment(two, "a/s", 1), put(two, "[a.t]\n", "# new\n\n"));
+    // With `# about s` above `[a.s]`: beside it, it becomes a part of that comment.
+    let about = put(two, "[a.s]\n", "# about s\n");
+    for (index, line, text) in [
+        (1, "# about s\n", "# new\n"),
+        (2, "[a.s]\n", "# new\n"),
+        (9, "# about s\n", "# new\n\n"),
+    ] {
+        assert_eq!(comment(&about, "a", index), put(&about, line, text));
+    }
+    // The comment below is about the next section.
+    assert_eq!(comment(TWO, "a", 1), put(TWO, "# about b\n", "# new\n\n"));
+    assert_eq!(
+        insert(TWO, "a", 1, "k = 1\n# new").unwrap(),
+        put(TWO, "# about b\n", "k = 1\n# new\n\n")
+    );
+    // Without a header of its own, and with one below a sub-table.
+    let none = "[b]\nw = 1\n[a.s]\ny = 1\n[a.t]\nz = 1\n";
+    for (index, line) in [(0, "[a.s]\n"), (1, "[a.t]\n"), (9, "[a.t]\n")] {
+        assert_eq!(comment(none, "a", index), put(none, line, "# new\n"));
+    }
+    let late = "[b]\nw = 1\n[a.h]\nq = 1\n[a]\nx = 1\n";
+    assert_eq!(comment(late, "a", 0), put(late, "[a.h]\n", "# new\n"));
+    assert_eq!(comment(late, "a", 1), put(late, "x = 1\n", "# new\n"));
+    assert_eq!(comment(late, "a", 2), format!("{late}# new\n"));
+    // `[a.s.u]` has no header of a child of `a`.
+    let deep = "[a]\nx = 1\n[a.r]\ny = 1\n[a.s.u]\nz = 1\n";
+    assert_eq!(comment(deep, "a", 2), put(deep, "[a.r]\n", "# new\n\n"));
+    let src = "# m\nk = 1\n[a]\nx = 1\n[a.s]\ny = 1\n[a.t]\nz = 1\n";
+    assert_eq!(
+        move_to(src, "0", "a", 2).unwrap(),
+        put(&src[4..], "[a.t]\n", "# m\n")
+    );
+}
+
+#[test]
+fn a_comment_above_a_sub_table_stays_with_it() {
+    let src = "x = 1\n# about s\n[s]\ny = 1\n# about u\n[u]\nw = 1\n";
+    let sub = "[a]\nx = 1\n# about s\n[a.s]\ny = 1\n# about u\n[a.u]\nw = 1\n";
+    let put = |src: &str, line: &str, text: &str| src.replacen(line, &format!("{text}{line}"), 1);
+    for index in [1, 2] {
+        let key = put(src, "# about s\n", "k = 1\n");
+        assert_eq!(insert(src, "", index, "k = 1").unwrap(), key);
+        let table = put(src, "# about s\n", "[n]\nq = 1\n");
+        assert_eq!(insert(src, "", index, "[n]\nq = 1").unwrap(), table);
+    }
+    // `# new` touching `[p.q]` would be a comment of `p`.
+    let own = "k = 1\n[p.q]\n";
+    assert_eq!(comment(own, "", 1), "k = 1\n# new\n\n[p.q]\n");
+    assert!(insert(src, "", 0, "[n]\nq = 1").is_err());
+    assert!(insert(src, "", 3, "k = 1").is_err());
+    for index in [1, 2, 3, 9] {
+        let key = put(sub, "# about s\n", "k = 1\n");
+        assert_eq!(insert(sub, "a", index, "k = 1").unwrap(), key);
+    }
+    for (index, line) in [
+        (0, "# about s\n"),
+        (2, "# about s\n"),
+        (3, "# about u\n"),
+        (4, "# about u\n"),
+    ] {
+        let table = put(sub, line, "[a.n]\nq = 1\n");
+        assert_eq!(insert(sub, "a", index, "[n]\nq = 1").unwrap(), table);
+    }
+    assert_eq!(
+        insert(sub, "a", 1, "k = 1\nm = 2").unwrap(),
+        put(sub, "# about s\n", "k = 1\nm = 2\n")
+    );
+    // Put back in its own place, a table stays below its comment.
+    for index in [2, 3] {
+        let sub = sub.replace("# about u\n", "");
+        assert_eq!(move_to(&sub, "a/s", "a", index).unwrap(), sub);
+        let src = src.replace("# about u\n", "");
+        assert_eq!(move_to(&src, "s", "", index).unwrap(), src);
+    }
+}
+
 /// A document with a number for every value and comment, so each is one of a kind.
 fn random_document(rng: &mut Rng) -> String {
     let mut n = 0;
@@ -663,7 +765,7 @@ fn above_headers(src: &str) -> HashMap<&str, (&str, usize)> {
 #[test]
 fn rows_outside_an_edit_keep_their_value_and_owner() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let mut done = [0usize; 5];
+    let mut done = [0usize; 6];
     let mut failures = Vec::new();
     for _ in 0..4_000 {
         let src = random_document(&mut rng);
@@ -685,7 +787,7 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
                 .map(|r| r.path.clone()),
         );
         let to = parents[rng.below(parents.len())].clone();
-        let kind = rng.below(5);
+        let kind = rng.below(6);
         let m = match kind {
             0 => Mutation::Delete { path: path.clone() },
             1 => Mutation::Move {
@@ -700,6 +802,13 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
             3 => Mutation::SetTrailingBlankLines {
                 path: path.clone(),
                 n: rng.below(3),
+            },
+            4 => Mutation::InsertComment {
+                target: Target {
+                    parent: to.clone(),
+                    index: rng.below(6),
+                },
+                text: "# c999".into(),
             },
             _ => Mutation::Insert {
                 target: Target {
@@ -748,31 +857,7 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
             }
             _ => vec![],
         };
-        // Put right below a comment, a row takes that comment from the header.
-        let below_comment = (kind == 3 && matches!(picked.kind, NodeKind::Comment(_))) || {
-            let index = match &m {
-                Mutation::Move { target, .. } | Mutation::Insert { target, .. } => target.index,
-                _ => 0,
-            };
-            let parent = rows.iter().find(|r| r.path == to).map_or(&tree.root, |r| r);
-            let moved = |r: &&Node| kind == 1 && r.path == path;
-            let index = index - parent.children.iter().take(index).filter(moved).count();
-            let rows: Vec<&Node> = parent.children.iter().filter(|r| !moved(r)).collect();
-            // The first table below the keys, which start at the own header.
-            let header = src.find(&format!("[{}]\n", keys(&to).join(".")));
-            let header = header.unwrap_or(0);
-            let table = rows.iter().position(|r| {
-                matches!(r.kind, NodeKind::Table | NodeKind::ArrayOfTables)
-                    && r.text_range.start >= header
-            });
-            [
-                Some(index.min(rows.len())),
-                table.filter(|_| !to.is_empty()),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|i| i > 0 && matches!(rows[i - 1].kind, NodeKind::Comment(_)))
-        };
+        let below_comment = kind == 3 && matches!(picked.kind, NodeKind::Comment(_));
         // Without the row between them, two comments are one block.
         let (above, below) = src.split_at(picked.text_range.start);
         let joined = above.lines().last().is_some_and(|l| l.starts_with('#'))
@@ -808,16 +893,27 @@ fn rows_outside_an_edit_keep_their_value_and_owner() {
         if matches!(&m, Mutation::Insert { fragment, .. } if fragment.starts_with('[')) {
             new_owner.push("new".into());
         }
-        if kind == 4
-            && after.get("=999") != Some(&new_owner)
+        let new = if kind == 4 { "# c999" } else { "=999" };
+        // No place for a comment of its own: the top level below a section, and the
+        // dotted keys of `d`.
+        let nowhere = kind == 4
+            && match to.as_slice() {
+                [] => out[..out.find("# c999").unwrap()]
+                    .lines()
+                    .any(|l| l.starts_with('[')),
+                _ => to == [Seg::Key("d".into())] && src.contains("d.k"),
+            };
+        if kind > 3
+            && !nowhere
+            && after.get(new) != Some(&new_owner)
             && !matches!(
                 rows.iter().find(|r| r.path == to).map(|r| &r.kind),
                 Some(NodeKind::ArrayOfTables)
             )
         {
             failures.push(format!(
-                "{what}\nnew key in {:?}\n{src}----\n{out}",
-                after.get("=999")
+                "{what}\nnew row in {:?}\n{src}----\n{out}",
+                after.get(new)
             ));
         }
     }

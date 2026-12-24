@@ -54,6 +54,15 @@ Notes:
   out-of-partition insert still reports `Illegal`. `a.x = 1` with an `[a.b]` below it counts as
   one row above every header, so a Root entry right after it is written before the first header
   (and the comment touching that one).
+- **A comment touching a header goes with it**: nothing lands between the two, at the Root either,
+  and the section run starts at that comment. An entry or section aimed there lands above it.
+- **A comment put into a table is that table's.** The projection gives a comment that touches a header
+  to the parent of that header, and any other one to the section above. So before `[a.t]` it touches
+  that header, or keeps a blank line below it when the section above is `a`'s own; past the last
+  sub-table it goes below `a`'s keys; an `a` with only `[a.sub]` sections takes it above one of those.
+  A blank line keeps it apart from the comment about the next section. Two places cannot be told
+  apart in TOML: at the end of a file, a comment is the last section's, and an `a` with only
+  `[a.s.u]` has none of its own.
 - A **`[T/D]` inside a `[T/I]`** (decomposed inline dotted keys) moves/copies like any `[T/D]`:
   fan-out over its `{ … }` member entries, captured scope-relative.
 - **Comments of an `[A/T]` entry** go along: each becomes, or stays, a line above the member below it,
