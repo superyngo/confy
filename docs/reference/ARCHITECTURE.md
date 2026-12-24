@@ -431,7 +431,10 @@ crates/confy-tauri/       desktop + Android app shell (Tauri v2) over the web UI
                    `AndroidManifest.xml` edit.
   capabilities/    default.json — core:default + dialog:default + explicit
                    `fs:allow-read-text-file`/`fs:allow-write-text-file` + scope, plus
-                   `confy-picker:default` (Android only) for the custom plugin below.
+                   `confy-picker:default` (Android only) for the custom plugin below. The
+                   `**` scope covers dot-paths (`~/.config`, `.env.toml`) only because
+                   `tauri.conf.json` sets `plugins.fs.requireLiteralLeadingDot: false`; the
+                   plugin's default on macOS and Linux leaves them out.
   build.rs         `tauri_build::build()`; msix/ holds the Microsoft Store packaging inputs
                    (incl. the `listings/listingData-*.csv` release notes the release process
                    updates) and play/ the Google Play listing material.

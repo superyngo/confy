@@ -32,3 +32,5 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-confy-picker = { path = "../tauri-plugin-confy-picker" }
 serde = { workspace = true }
+# Used by the code `generate_context!` writes for `plugins` in tauri.conf.json.
+serde_json = { workspace = true }

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(tauri): the desktop app on macOS and Linux saves files below a folder that starts with a dot, such as `~/.config`, and files such as `.env.toml`. Only files picked in the Open or Save window worked; one given on the command line opened and could not be saved
 - docs: close `B85` as `D108`; record comments that `K` drops (B87) and the order of the remaining rows
 - fix(core): when the comment typed after a value cannot be written, the reason is shown. The value was saved and the message cleared at once
 - fix(core): rows that share a line no longer get lost. In JSON and TOML, a comment written at the end of a row replaced the rows after it on its line; that is now refused, with the reason. In JSON, deleting or moving the first row of such a line right below a `//` comment made the next row part of that comment
