@@ -930,6 +930,7 @@ impl Session {
             fragment: edited,
         }) {
             Ok(mut text) => {
+                let mut refused = None;
                 if let Some(comment) = trailing {
                     match doc.apply(Mutation::SetTrailingComment {
                         path: path.clone(),
@@ -937,7 +938,7 @@ impl Session {
                     }) {
                         Ok(t2) => text = t2,
                         Err(e) => {
-                            self.set_notice(Notice::core(
+                            refused = Some(Notice::core(
                                 self.lang,
                                 "core.trailing.update-failed",
                                 &[&e.to_string()],
@@ -948,6 +949,10 @@ impl Session {
                 let text = self.apply_packaged_blank(&path, blank, text);
                 self.on_mutation_success(Some(&path), text);
                 self.note_schema_violation(&path);
+                // Last: a success clears the notice.
+                if let Some(notice) = refused {
+                    self.set_notice(notice);
+                }
             }
             Err(MutateError::Fragment(msg)) => {
                 self.set_notice(Notice::core(

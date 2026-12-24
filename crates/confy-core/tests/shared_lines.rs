@@ -3,6 +3,7 @@
 use confy_core::model::any_doc::AnyDocument;
 use confy_core::model::document::{ConfigDocument, DocFormat, Mutation, OnCollision, Target};
 use confy_core::model::node::Seg;
+use confy_core::session::Session;
 
 fn key(k: &str) -> Seg {
     Seg::Key(k.into())
@@ -131,4 +132,31 @@ fn a_json_delete_or_move_keeps_the_row_after_it_on_its_line() {
     )
     .unwrap();
     assert!(out.contains("// n\n"), "{out}");
+}
+
+#[test]
+fn a_refused_comment_is_reported_and_the_value_is_kept() {
+    for (f, src, path, typed) in [
+        (
+            DocFormat::Json,
+            "{\n  \"a\": 1, \"b\": 2\n}\n",
+            vec![key("a")],
+            "7 // c",
+        ),
+        (
+            DocFormat::Toml,
+            "a = [\n  1, 2\n]\n",
+            vec![key("a"), Seg::Index(0)],
+            "7 # c",
+        ),
+    ] {
+        let mut s = Session::new(AnyDocument::from_str_as(src, f).unwrap());
+        s.expand_all();
+        s.cursor = path;
+        s.commit_edit(Some(typed.into()), None);
+        let text = s.doc.as_ref().unwrap().serialize();
+        assert_eq!(text, src.replacen('1', "7", 1));
+        let notice = s.notice.as_ref().expect("a notice");
+        assert!(format!("{notice:?}").contains("same line"), "{notice:?}");
+    }
 }
