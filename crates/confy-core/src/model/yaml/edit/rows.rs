@@ -132,12 +132,75 @@ pub(crate) fn splice(
     if full.contains("\r\n") {
         text = text.replace("\r\n", "\n").replace('\n', "\r\n");
     }
-    commit_reparse(
-        tree,
-        &format!("{}{text}{}", &full[..start], &full[end..]),
-        on_err,
-    )?;
-    Ok(text.len() as isize - (end - start) as isize)
+    let new = format!("{}{text}{}", &full[..start], &full[end..]);
+    let col = column_at(&new, start + text.len() - text.trim_start().len());
+    let below = comments_from(&new, start + text.len())
+        .map(|at| (at, col))
+        .collect();
+    let new = keep_comments(new, below);
+    commit_reparse(tree, &new, on_err)?;
+    Ok(new.len() as isize - full.len() as isize)
+}
+
+/// `full` without `entries` and `cuts`, the comment blocks and flow items that go
+/// as well.
+pub(crate) fn remove(full: &str, entries: &[SyntaxNode], cuts: Vec<(usize, usize)>) -> String {
+    let cuts = crate::model::cuts::merged(entry_cuts(full, entries, cuts));
+    let (mut below, mut removed) = (Vec::new(), 0);
+    for (i, &(start, end)) in cuts.iter().enumerate() {
+        removed += end - start;
+        let indent = full[start..].len() - full[start..].trim_start().len();
+        let col = column_at(full, start + indent);
+        let next = cuts.get(i + 1).map_or(full.len(), |c| c.0);
+        let comments = comments_from(full, end).take_while(|&at| at < next);
+        below.extend(comments.map(|at| (at - removed, col)));
+    }
+    keep_comments(crate::model::cuts::apply(full, cuts), below)
+}
+
+/// Where the indented comments start that are between `at` and the next row.
+fn comments_from(text: &str, at: usize) -> impl Iterator<Item = usize> + '_ {
+    let mut next = at;
+    let starts = text[at..].split_inclusive('\n').map_while(move |line| {
+        let content = line.trim_start();
+        let start = next + line.len() - content.len();
+        next += line.len();
+        match content.chars().next() {
+            None => Some(None),
+            Some('#') => Some((start > next - line.len()).then_some(start)),
+            Some(_) => None,
+        }
+    });
+    starts.flatten()
+}
+
+/// `text`, the document after an edit, with its comments still comments. `below`
+/// has those under the edited rows and the column of these rows. Right under a
+/// `|` / `>` text, one that is indented as deep as the text would be part of it:
+/// it goes back to the column of the rows.
+fn keep_comments(mut text: String, below: Vec<(usize, usize)>) -> String {
+    if below.is_empty() {
+        return text;
+    }
+    // The caller reports an error in the text.
+    let Ok(green) = crate::model::yaml::parse::parse(&text) else {
+        return text;
+    };
+    let root = SyntaxNode::new_root(green);
+    for (at, col) in below.into_iter().rev() {
+        let token = root.token_at_offset((at as u32).into()).right_biased();
+        let Some(token) = token.filter(|t| t.kind() != SyntaxKind::COMMENT) else {
+            continue;
+        };
+        let entry = token
+            .parent_ancestors()
+            .find(|n| matches!(n.kind(), SyntaxKind::MAP_ENTRY | SyntaxKind::SEQ_ENTRY));
+        if let Some(entry) = entry {
+            let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            text.replace_range(line..at, &" ".repeat(col.min(entry_column(&entry))));
+        }
+    }
+    text
 }
 
 /// Insert `text`, whole lines at the container's column, as row `slot`. Returns
@@ -229,7 +292,7 @@ pub(crate) fn replace_with_comment(
 
 /// The byte ranges that remove `entries`. `cuts` holds the comment blocks that go
 /// as well. When the entry on a dash's line goes, the next one takes its place.
-pub(crate) fn entry_cuts(
+fn entry_cuts(
     full: &str,
     entries: &[SyntaxNode],
     mut cuts: Vec<(usize, usize)>,

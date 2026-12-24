@@ -9,8 +9,7 @@ use super::flow::{
 use super::mutations::comment_block_bounds;
 use super::resolve::{reindent, resolve_in};
 use super::rows::{
-    container_column, content_start, entry_column, entry_cuts, insert_at, replace_entry, rows,
-    splice,
+    container_column, content_start, entry_column, insert_at, remove, replace_entry, rows, splice,
 };
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::node::Seg;
@@ -415,11 +414,10 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
             }
         }
     }
-    let mut cuts = entry_cuts(&full, &entries, cuts);
     for (flow, ords) in flows {
         cuts.extend(flow_item_cuts(&full, &flow, &ords)?);
     }
-    Ok(crate::model::cuts::apply(&full, cuts))
+    Ok(remove(&full, &entries, cuts))
 }
 
 /// Returns true if the entry (MAP_ENTRY or SEQ_ENTRY) contains an OPAQUE value child
@@ -818,6 +816,9 @@ pub(crate) fn insert_all(
         .filter(|n| n.kind() == SyntaxKind::MAP_ENTRY && gone.contains(&content_start(n)))
         .collect();
     let full = tree.to_string();
-    let text = crate::model::cuts::apply(&full, entry_cuts(&full, &entries, Vec::new()));
-    commit_reparse(tree, &text, MutateError::Illegal)
+    commit_reparse(
+        tree,
+        &remove(&full, &entries, Vec::new()),
+        MutateError::Illegal,
+    )
 }

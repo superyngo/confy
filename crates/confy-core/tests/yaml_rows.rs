@@ -285,6 +285,161 @@ fn a_comment_put_at_the_end_of_a_list_stays_in_the_list() {
     assert_eq!(comment(src, "b", 1), "b:\n- 1\n# c\n- 2\nc: 1\n");
 }
 
+#[test]
+fn a_comment_never_becomes_part_of_the_text_above_it() {
+    let src = "a: |\n  t\nb: 1\n    # note\n\n      # more\nc: 1\n";
+    let kept = "a: |\n  t\n# note\n\n# more\nc: 1\n";
+    assert_eq!(delete(src, "b"), kept);
+    assert_eq!(mv(src, "b", "", 5), format!("{kept}b: 1\n"));
+    // In a nested list, and at the end of the file.
+    assert_eq!(
+        delete("l:\n  - >-\n    t\n  - 1\n      # note", "l.1"),
+        "l:\n  - >-\n    t\n  # note"
+    );
+    // The text is deeper than the row that goes.
+    assert_eq!(
+        delete("a:\n  b: |\n    t\nc: 1\n     # note\n", "c"),
+        "a:\n  b: |\n    t\n# note\n"
+    );
+    // A new text above the comment.
+    let src = "b: 1\n    # note\nc: 1\n";
+    assert_eq!(
+        insert(src, "", 1, "n: |\n  t\n"),
+        "b: 1\nn: |\n  t\n# note\nc: 1\n"
+    );
+    let replace = Mutation::Replace {
+        path: at("b"),
+        fragment: "b: |\n  t\n".into(),
+    };
+    assert_eq!(apply(src, replace), "b: |\n  t\n# note\nc: 1\n");
+    assert_eq!(
+        insert_over(
+            "b: 1\n    # note\nc: 1\nd: 1\n",
+            "",
+            1,
+            "d: |\n  t\n",
+            OnCollision::Overwrite
+        ),
+        "b: 1\nd: |\n  t\n# note\nc: 1\n"
+    );
+    // Where it stays a comment, it stays in its place.
+    assert_eq!(delete(src, "c"), "b: 1\n    # note\n");
+    assert_eq!(
+        delete("a: 1\nb: 1\n    # note\n", "b"),
+        "a: 1\n    # note\n"
+    );
+}
+
+/// Random files with comments indented deeper than the row above them.
+#[test]
+fn an_edit_beside_a_deep_comment_keeps_every_value() {
+    /// The value of every row, by its text.
+    fn values(src: &str) -> Vec<(String, String)> {
+        fn walk(n: &Node, out: &mut Vec<(String, String)>) {
+            if n.children.is_empty() {
+                let kind = if matches!(n.kind, NodeKind::Comment(_)) {
+                    "#"
+                } else {
+                    ""
+                };
+                let text = n.value.clone().unwrap_or_default();
+                let text: Vec<&str> = text.split_whitespace().collect();
+                out.push((kind.into(), text.join(" ")));
+            }
+            n.children.iter().for_each(|c| walk(c, out));
+        }
+        let doc = AnyDocument::from_str_as(src, DocFormat::Yaml).unwrap();
+        let mut out = Vec::new();
+        walk(&doc.project().root, &mut out);
+        out
+    }
+    let mut rng = Rng(0x2f0e_11d5);
+    let mut done = 0;
+    for _ in 0..3000 {
+        let n = 2 + rng.below(4);
+        let list = rng.one_in(2);
+        let mut src = String::new();
+        for i in 0..n {
+            let head = if list { "-".into() } else { format!("k{i}:") };
+            let value = match rng.below(4) {
+                0 => format!(" {i}\n"),
+                1 => format!(" |\n   t{i}\n"),
+                2 => format!(" >-\n  t{i}\n\n"),
+                _ if list => format!("\n  - |\n    t{i}\n"),
+                _ => format!("\n  x: |\n    t{i}\n"),
+            };
+            src.push_str(&format!("{head}{value}"));
+            while rng.one_in(2) {
+                let deep = if value.contains(['|', '>']) {
+                    rng.below(2)
+                } else {
+                    rng.below(7)
+                };
+                src.push_str(&format!("{}# c{}\n", " ".repeat(deep), rng.below(1000)));
+            }
+        }
+        let tree = AnyDocument::from_str_as(&src, DocFormat::Yaml)
+            .unwrap()
+            .project();
+        let rows: Vec<_> = tree.root.children.iter().collect();
+        let row = rows[rng.below(rows.len())];
+        if matches!(row.kind, NodeKind::Comment(_)) {
+            continue;
+        }
+        let edit = match rng.below(3) {
+            0 => Mutation::Delete {
+                path: row.path.clone(),
+            },
+            1 => Mutation::Insert {
+                target: Target {
+                    parent: Vec::new(),
+                    index: rng.below(rows.len() + 1),
+                },
+                fragment: if list {
+                    "- |\n  new\n"
+                } else {
+                    "new: |\n  new\n"
+                }
+                .into(),
+                on_collision: OnCollision::Cancel,
+                suggested_key: None,
+            },
+            _ => Mutation::Move {
+                sources: vec![row.path.clone()],
+                target: Target {
+                    parent: Vec::new(),
+                    index: rng.below(rows.len() + 1),
+                },
+                on_collision: OnCollision::Cancel,
+            },
+        };
+        let is_delete = matches!(edit, Mutation::Delete { .. });
+        let context = format!("{edit:?}\n{src}");
+        let out = apply(&src, edit);
+        let (before, after) = (values(&src), values(&out));
+        let words = |v: &[(String, String)]| {
+            let mut w: Vec<(bool, String)> = v
+                .iter()
+                .flat_map(|(k, t)| {
+                    t.split_whitespace()
+                        .filter(|w| !["#", "|", ">-", "new"].contains(w))
+                        .map(move |w| (k == "#", w.to_string()))
+                })
+                .collect();
+            w.sort();
+            w
+        };
+        let (before, after) = (words(&before), words(&after));
+        if is_delete {
+            assert!(after.iter().all(|w| before.contains(w)), "{context}\n{out}");
+        } else {
+            assert_eq!(before, after, "{context}\n{out}");
+        }
+        done += 1;
+    }
+    assert!(done > 1500, "{done}");
+}
+
 /// Every row of random files, deleted on its own: the comments that go are the ones
 /// indented deeper than the row, up to the next line that is not.
 #[test]
