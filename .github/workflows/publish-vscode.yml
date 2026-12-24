@@ -33,6 +33,7 @@ jobs:
       - uses: ./.github/actions/build-web-frontend
         with:
           cache-key: vscode-ext
+          node-version: "22" # @vscode/vsce 4 needs 22+
           npm-cache-dependency-path: |
             web/package-lock.json
             editors/vscode/package-lock.json

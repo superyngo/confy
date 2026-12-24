@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- build(vscode): `@vscode/vsce` 4 and a newer `minimatch`, which clears all Dependabot alerts of the extension's build tools. The packaged extension has the same files. The publish workflow now runs on Node 22, which `vsce` 4 needs
 - fix(tauri): the desktop app on macOS and Linux saves files below a folder that starts with a dot, such as `~/.config`, and files such as `.env.toml`. Only files picked in the Open or Save window worked; one given on the command line opened and could not be saved
 - docs: close `B85` as `D108`; record comments that `K` drops (B87) and the order of the remaining rows
 - fix(core): when the comment typed after a value cannot be written, the reason is shown. The value was saved and the message cleared at once

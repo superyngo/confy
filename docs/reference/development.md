@@ -44,7 +44,7 @@ unpinned English assertion passes in CI and fails on a zh-TW machine. MESSAGES.m
 Three workflows give feedback on pushes and PRs; none is a required check. `rust-ci.yml` runs
 `.github/actions/rust-checks` (Linux libraries, fmt, Clippy, `cargo test --workspace`) plus
 `cargo audit`; `web-ci.yml` runs `web/cf-build.sh`; `vscode-ci.yml` type-checks and tests the
-extension on Node 22.
+extension on Node 22. `publish-vscode.yml` is on Node 22 too, since `@vscode/vsce` 4 needs it.
 
 `release.yml` runs the same `rust-checks` action in its `test` job, and the publish job needs it,
 so a tag with a failing test publishes nothing. It does not run `cargo audit`: a new advisory shows
