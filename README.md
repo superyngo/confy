@@ -129,7 +129,7 @@ Maintainer quick check: `cd editors/vscode && npm run integration-test`.
 |--------|--------|-------|
 | TOML | Full | Lossless CST via taplo/rowan; all TOML 1.0 features |
 | JSON / JSONC | Supported | Lossless hand-rolled rowan CST; `//` line comments become first-class nodes; `/* */` block comments are read-only nodes; trailing commas accepted on parse |
-| YAML | Subset | Lossless hand-rolled rowan CST; single document (optional leading `---`); block + single-line flow maps/seqs; 5 scalar styles (plain/single/double/`\|`/`>`); `#` comments; YAML 1.2 core-schema typing (no datetime). Out-of-subset constructs (anchors, aliases, `<<` merge, tags, multi-line flow, `[key: value]` lists) become **read-only opaque nodes** (`[opaq ]`); multi-document files and invalid YAML are rejected at load |
+| YAML | Subset | Lossless hand-rolled rowan CST; single document (optional leading `---`); block + single-line flow maps/seqs; 5 scalar styles (plain/single/double/`\|`/`>`); `#` comments; YAML 1.2 core-schema typing (no datetime). Out-of-subset constructs (anchors, aliases, `<<` merge, tags, multi-line flow, `[key: value]` lists) become **read-only opaque nodes** (`[opaq ]`); multi-document files, content on the `---` line itself, and invalid YAML are rejected at load |
 
 ## Scope
 

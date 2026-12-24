@@ -553,7 +553,13 @@ pub(crate) fn item_key_name(item: &str) -> Option<String> {
     // A block value's own colons are on later lines.
     let t = item.trim_start().lines().next()?;
     let colon = key_colon(t)?;
-    Some(t[..colon].trim_matches('\'').trim_matches('"').to_string())
+    Some(
+        t[..colon]
+            .trim()
+            .trim_matches('\'')
+            .trim_matches('"')
+            .to_string(),
+    )
 }
 
 /// Adapt a fragment for insertion into `container`.

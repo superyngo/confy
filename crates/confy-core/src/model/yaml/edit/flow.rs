@@ -313,6 +313,8 @@ pub(crate) fn one_item(item: &str) -> Result<(), MutateError> {
             R_BRACK | R_BRACE if depth > 1 => depth -= 1,
             R_BRACK | R_BRACE => depth = 0,
             COMMA if depth == 1 => depth = 0,
+            // An empty block scalar (`k: >-`) needs lines of its own.
+            BLOCK_HEADER => return Err(MutateError::Unsupported),
             _ => {}
         }
         if depth == 0 {
@@ -378,8 +380,8 @@ pub(crate) fn flow_item_cuts(
     Ok(cuts)
 }
 
-/// Replace the `ord`-th element of a FLOW_SEQ with `fragment` (a bare value),
-/// keeping the `[…]` inline.
+/// Replace the `ord`-th element of a FLOW_SEQ with `fragment`, keeping the
+/// `[…]` inline. A keyed fragment becomes a one-key map, as on insert.
 pub(crate) fn replace_flow_seq_element(
     tree: &SyntaxNode,
     flow: &SyntaxNode,
@@ -393,8 +395,9 @@ pub(crate) fn replace_flow_seq_element(
     if frag.contains('\n') {
         return Err(MutateError::Unsupported);
     }
-    let (elem, _) = flow_row(frag);
-    one_item(&elem)?;
+    let (row, keyed) = flow_row(frag);
+    one_item(&row)?;
+    let elem = if keyed { format!("{{{row}}}") } else { row };
     // Splice over the element's own span (trailing whitespace excluded) rather
     // than rebuilding the whole `[…]`, so an untouched element round-trips and
     // the collection's padding and separators are left exactly as authored.

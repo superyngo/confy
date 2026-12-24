@@ -136,7 +136,7 @@ fn a_typed_value_is_one_item() {
         (replace(seq, "l/0", "a,b"), "l: [\"a,b\", 2]\n"),
         (replace(seq, "l/0", "[x, y]"), "l: [[x, y], 2]\n"),
         (replace(seq, "l/0", "{p: 1}"), "l: [{p: 1}, 2]\n"),
-        (replace(seq, "l/0", "k: x, y"), "l: [k: \"x, y\", 2]\n"),
+        (replace(seq, "l/0", "k: x, y"), "l: [{k: \"x, y\"}, 2]\n"),
         (replace(map, "l/z", "x}"), "l: {z: \"x}\", y: 2}\n"),
         (replace(map, "l/z", "z: x, y"), "l: {z: \"x, y\", y: 2}\n"),
         (insert(seq, "x, y"), "l: [1, \"x, y\", 2]\n"),
@@ -164,6 +164,9 @@ fn text_that_would_still_split_is_refused() {
         assert!(insert(seq, text).is_err(), "{text}");
         assert!(insert(map, text).is_err(), "{text}");
     }
+    let empty_block = "s:\n  k: >-\nl: [1]\n";
+    let got = mv(empty_block, "s/k", OnCollision::Cancel);
+    assert!(matches!(got, Err(MutateError::Unsupported)), "{got:?}");
     let src = "s:\n  - x, y # c\n  - 0\nl: [1]\n";
     assert!(mv(src, "s/0", OnCollision::Cancel).is_err());
 }
@@ -238,6 +241,39 @@ proptest! {
                     prop_assert_eq!(json_of(&out), json!({"l": {name: 5}}), "{}", out);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_keyed_row_typed_over_a_list_item_becomes_a_map() {
+    for (src, at, typed, want) in [
+        ("l: [1, 2]\n", "l/0", "x: y", "l: [{x: y}, 2]\n"),
+        ("l: [1, 2]\n", "l/1", "- x : y\n", "l: [1, {x : y}]\n"),
+        (
+            "l: [[1], 2]\n",
+            "l/0/0",
+            "x: a, b",
+            "l: [[{x: \"a, b\"}], 2]\n",
+        ),
+        ("l: [1, 2]\n", "l/0", "{x: y}", "l: [{x: y}, 2]\n"),
+        ("l: [1, 2]\n", "l/0", "http://x", "l: [http://x, 2]\n"),
+    ] {
+        let out = replace(src, at, typed).unwrap();
+        assert_eq!(out, want, "{typed:?}");
+        json_of(&out);
+    }
+}
+
+#[test]
+fn a_key_with_a_space_before_its_colon_still_collides() {
+    for src in ["l: {a : 1}\n", "l:\n  a : 1\n"] {
+        for typed in ["a: 2", "a : 2", "\"a\" : 2"] {
+            let got = insert(src, typed);
+            assert!(
+                matches!(got, Err(MutateError::Collision(_))),
+                "{typed}: {got:?}"
+            );
         }
     }
 }

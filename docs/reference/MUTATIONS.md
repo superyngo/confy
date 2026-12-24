@@ -190,8 +190,10 @@ block form anyway.
 `[` `]`, and a leading `?` or `:` is a mark. `Insert`, `Move`, `Replace` and `Rename` therefore write
 such a key or value double-quoted (`flow::flow_scalar`; also with any `?`, which PyYAML does not read
 there), so `alice, bob` moved or typed into `[1]` is one item. A real `[a, b]` or `{a: 1}` stays a
-collection. What would still be several items (`'a', 'b'`, `*x, y`) is refused (`flow::one_item`): the
-reparse cannot tell, since the split text is valid too. The `K` switch block → flow quotes nothing; it
+collection, and a `k: v` row that lands in a list becomes the one-key map `{k: v}`, typed over an item
+or inserted. What would still be several items (`'a', 'b'`, `*x, y`) is refused (`flow::one_item`): the
+reparse cannot tell, since the split text is valid too. An empty block scalar (`k: >-`) is refused as
+well: it needs lines of its own. The `K` switch block → flow quotes nothing; it
 refuses such a key or value.
 
 **Nesting cap.** Every backend parses by recursive descent (TOML through taplo), so container

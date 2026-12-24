@@ -50,7 +50,7 @@ pub(crate) fn parse_file(src: &str) -> Result<GreenNode, (usize, String)> {
     p.skip_trivia_lines();
     // optional leading document marker
     if p.line_head() == Some(SyntaxKind::DOC_MARKER) {
-        p.bump_line();
+        p.parse_marker_line();
         p.skip_trivia_lines();
     }
     if p.line_head().is_some() {
@@ -160,6 +160,20 @@ impl Parser {
                 _ => self.bump(),
             }
         }
+    }
+    /// The `---` line. The rows start below it, so content on it is refused
+    /// instead of being dropped from view.
+    fn parse_marker_line(&mut self) {
+        use SyntaxKind::{ANCHOR, COMMENT, DOC_MARKER, INDENT, TAG, WHITESPACE};
+        let content = self.tokens[self.pos..]
+            .iter()
+            .map(|(k, _)| *k)
+            .take_while(|k| *k != SyntaxKind::NEWLINE)
+            .any(|k| !matches!(k, INDENT | DOC_MARKER | WHITESPACE | COMMENT | ANCHOR | TAG));
+        if content {
+            self.fail("content on the same line as `---` is not supported".into());
+        }
+        self.bump_line();
     }
     /// Bump trailing in-line trivia: any `WHITESPACE`/`COMMENT`, then a `NEWLINE`.
     fn bump_trailing(&mut self) {
@@ -340,6 +354,14 @@ impl Parser {
             Some(SyntaxKind::PLAIN | SyntaxKind::SINGLE | SyntaxKind::DOUBLE)
         ) {
             self.bump();
+        } else if self.at() == Some(SyntaxKind::ERROR) {
+            let text: String = self.tokens[self.pos..]
+                .iter()
+                .take_while(|(k, _)| !matches!(k, SyntaxKind::NEWLINE | SyntaxKind::COLON))
+                .map(|(_, t)| t.as_str())
+                .collect();
+            let text = text.trim_end();
+            self.fail(format!("`{text}` is not a valid key: put it in quotes"));
         } else {
             self.fail(format!("expected a mapping key, found {:?}", self.at()));
         }
@@ -615,7 +637,25 @@ impl Parser {
             self.builder.finish_node(); // OPAQUE
         }
         self.builder.finish_node(); // VALUE
+        self.expect_line_end();
         self.bump_trailing();
+    }
+
+    /// Refuse anything but a comment after a closing bracket.
+    fn expect_line_end(&mut self) {
+        let rest = &self.tokens[self.pos..];
+        let rest = &rest[usize::from(self.at() == Some(SyntaxKind::WHITESPACE))..];
+        if !matches!(
+            rest.first().map(|(k, _)| *k),
+            None | Some(SyntaxKind::NEWLINE | SyntaxKind::COMMENT)
+        ) {
+            let text: String = rest
+                .iter()
+                .take_while(|(k, _)| *k != SyntaxKind::NEWLINE)
+                .map(|(_, t)| t.as_str())
+                .collect();
+            self.fail(format!("`{text}` cannot follow a closing bracket"));
+        }
     }
 
     /// Parse a single-line flow collection (`{…}` or `[…]`) into a structured
@@ -752,7 +792,10 @@ fn flow_shape(tokens: &[Lexeme]) -> FlowShape {
             COMMENT => {}
             ANCHOR | ALIAS | TAG | MERGE => opaque = true,
             WHITESPACE => {}
-            COMMA => *at = At::Start,
+            COMMA => {
+                invalid |= *at == At::Start; // `[1,,2]`
+                *at = At::Start;
+            }
             COLON => {
                 // A `k: v` pair in a list, or a key that is not a scalar.
                 opaque |= !in_map || *at == At::Start;
@@ -879,7 +922,6 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                 if rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r']) {
                     i += 3;
                     push(&mut out, DOC_MARKER, &src[start..i]);
-                    node_start = false;
                     continue;
                 }
             }
@@ -1059,7 +1101,7 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         }
 
         // plain scalar run
-        {
+        if !is_indicator(&src[i..]) {
             let scalar_start = i;
             while i < n {
                 let ch = b[i];
@@ -1079,22 +1121,22 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
                     if b[j] == b'#' {
                         break; // space then comment
                     }
+                    // Nor is the space before a key's colon, or before the end
+                    // of an item, part of the text.
+                    if colon_ends_text(b, j, flow_depth > 0)
+                        || (flow_depth > 0 && matches!(b[j], b',' | b'}' | b']'))
+                    {
+                        break;
+                    }
                     i = j;
                     continue;
                 }
                 // `: ` (or `:` at EOL) ends the key/plain scalar
-                if ch == b':' {
-                    let next = b.get(i + 1).copied();
-                    let stops = matches!(
-                        next,
-                        None | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
-                    ) || (flow_depth > 0
-                        && matches!(next, Some(b',') | Some(b'}') | Some(b']')));
-                    if stops {
-                        break;
-                    }
+                if colon_ends_text(b, i, flow_depth > 0) {
+                    break;
                 }
-                if flow_depth > 0 && matches!(ch, b',' | b'}' | b']') {
+                // An opening bracket inside the text is an ERROR.
+                if flow_depth > 0 && matches!(ch, b',' | b'}' | b']' | b'{' | b'[') {
                     break;
                 }
                 i += 1;
@@ -1112,6 +1154,27 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
         node_start = false;
     }
     out
+}
+
+/// Is `b[i]` a `:` that ends a plain scalar: one before a space or the line end,
+/// or in a flow collection before `,` or a closing bracket?
+fn colon_ends_text(b: &[u8], i: usize, in_flow: bool) -> bool {
+    b[i] == b':'
+        && match b.get(i + 1) {
+            None | Some(b' ' | b'\t' | b'\n' | b'\r') => true,
+            Some(b',' | b'}' | b']') => in_flow,
+            _ => false,
+        }
+}
+
+/// Does `src` start with a character no plain scalar can start with? The lexer
+/// has already taken those that open a node where one may begin.
+fn is_indicator(src: &str) -> bool {
+    match src.as_bytes()[0] {
+        b'@' | b'`' | b'%' | b',' | b']' | b'}' | b'|' | b'>' | b'#' => true,
+        b'?' => src[1..].is_empty() || src[1..].starts_with([' ', '\t', '\r', '\n']),
+        _ => false,
+    }
 }
 
 /// `<<` counts as a merge key only where a key can be: before a `:`.

@@ -1069,6 +1069,11 @@ fn classify_scalar_token(tok: &SyntaxToken) -> (NodeKind, Format, String) {
     }
 }
 
+/// `s` without its sign. A number has at most one: `--1` is text.
+fn unsigned(s: &str) -> &str {
+    s.strip_prefix(['+', '-']).unwrap_or(s)
+}
+
 /// Core-schema type detection for plain scalars.
 pub(crate) fn classify_plain_scalar(s: &str) -> (NodeKind, Format) {
     // Null
@@ -1103,7 +1108,7 @@ pub(crate) fn classify_plain_scalar(s: &str) -> (NodeKind, Format) {
     }
     // Decimal integer: optional sign, all digits
     {
-        let digits = s.trim_start_matches(['+', '-']);
+        let digits = unsigned(s);
         if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
             return (NodeKind::Scalar(ScalarType::Integer), Format::Decimal);
         }
@@ -1125,7 +1130,7 @@ fn is_float(s: &str) -> bool {
     if !s.contains('.') {
         return false;
     }
-    let digits = s.trim_start_matches(['+', '-']);
+    let digits = unsigned(s);
     if digits.is_empty() {
         return false;
     }
@@ -1148,11 +1153,11 @@ fn is_float(s: &str) -> bool {
 /// Check if a plain scalar has an exponent notation.
 fn has_exponent(s: &str) -> bool {
     // Pattern: optional sign, digits, optional dot+digits, [eE] sign? digits
-    let core = s.trim_start_matches(['+', '-']);
+    let core = unsigned(s);
     if let Some(e_pos) = core.find(['e', 'E']) {
         let mantissa = &core[..e_pos];
         let exp_part = &core[e_pos + 1..];
-        let exp_digits = exp_part.trim_start_matches(['+', '-']);
+        let exp_digits = unsigned(exp_part);
         // Mantissa must look numeric (digits + optional dot).
         let mantissa_ok =
             !mantissa.is_empty() && mantissa.chars().all(|c| c.is_ascii_digit() || c == '.');

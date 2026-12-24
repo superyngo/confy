@@ -244,7 +244,8 @@ _Avoid_: unsupported node.
 The slice of YAML 1.2 that confy edits as first-class nodes: a single document (optional leading
 `---`), block + single-line flow maps/sequences, 5 scalar styles (plain, single-quoted,
 double-quoted, literal `|`, folded `>` with chomping), and `#` comments. Anything outside it becomes
-an **opaque node**; multi-document files, and text that is not YAML, are rejected at load.
+an **opaque node**; multi-document files, content on the `---` line itself, and text that is not YAML
+are rejected at load.
 _Avoid_: —
 
 **Core schema typing**:
