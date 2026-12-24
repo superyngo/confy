@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- docs: close `B55`, `B57`, `B61`, `B64` and `B66` as `D81`–`D85`; correct the cause of `B62`; record that `$EDITOR` turns one-line YAML collections read-only (B68)
 - fix(yaml): stop opening invalid YAML and misreading valid YAML. A file is refused, with its line number, when something other than a comment follows a closing `]` or `}`, when `[1,,2]` or `[1, a{b]` appears, when text or a key starts with `@`, a backtick, `%` or another reserved character, and when content sits on the `---` line, which used to open empty. `a : 5` reads as the key `a`, and `--1` as text (B55, B57, B61, B64, B66). The core `Replace` edit also puts braces around `x: y` in a one-line list; no editor reaches it yet, so B62 stays open
 - docs: record two YAML misreads found while checking the YAML rows, `--1` read as a number (B66) and a key with only comments converted to `{}` (B67); correct what B57 and B61 cover
 - docs: close the web rows in the backlog, `B29`, `B30`, `B32` and `B36`–`B40` as `D73`–`D80`; the Android check of `B32` stays under Pending verification
