@@ -2100,6 +2100,20 @@ impl Session {
             .collect()
     }
 
+    /// `path` as a schema knows it: names in place of positions, and JSON keys
+    /// decoded (the tree keeps `\u0062` as written).
+    pub(crate) fn schema_path(&self, path: &Path) -> Path {
+        let mut path = self.tree.key_path(path);
+        if self.doc.as_ref().map(|d| d.format()) == Some(DocFormat::Json) {
+            for seg in &mut path {
+                if let Seg::Key(k) = seg {
+                    *k = crate::model::convert::unescape_json(k, &mut Vec::new());
+                }
+            }
+        }
+        path
+    }
+
     /// Resolve the schema-driven editing hint for the node at `path` —
     /// enum/const options, numeric bounds, or `EditHint::None` when
     /// unconstrained or no schema is loaded. Read-only, cheap (same
@@ -2111,7 +2125,7 @@ impl Session {
         self.schema
             .as_ref()
             .and_then(|s| s.raw.as_ref())
-            .map(|raw| crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path)))
+            .map(|raw| crate::schema::hints_edit::resolve_edit_hint(raw, &self.schema_path(path)))
             .unwrap_or(crate::schema::EditHint::None)
     }
 
@@ -2128,7 +2142,7 @@ impl Session {
             .as_ref()
             .and_then(|s| s.raw.as_ref())
             .and_then(|raw| {
-                crate::schema::hints_edit::resolve_schema_info(raw, &self.tree.key_path(path))
+                crate::schema::hints_edit::resolve_schema_info(raw, &self.schema_path(path))
             })
     }
 
@@ -2153,7 +2167,7 @@ impl Session {
         }
         let mut msg = messages.join("; ");
         if let Some(raw) = state.raw.as_ref() {
-            match crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path)) {
+            match crate::schema::hints_edit::resolve_edit_hint(raw, &self.schema_path(path)) {
                 crate::schema::EditHint::Enum(options) => {
                     let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
                     if !labels.is_empty() {
@@ -2234,7 +2248,7 @@ impl Session {
                 .raw
                 .as_ref()
                 .map(|raw| {
-                    !crate::schema::dirty_check::path_is_constrained(raw, &self.tree.key_path(path))
+                    !crate::schema::dirty_check::path_is_constrained(raw, &self.schema_path(path))
                 })
                 .unwrap_or(false),
             _ => false,

@@ -252,6 +252,35 @@ fn a_schema_knows_a_repeated_key_by_name() {
 }
 
 #[test]
+fn a_schema_knows_an_escaped_key_by_name() {
+    let src = r#"{
+  "$schema": "./s.json",
+  "\u006f": {
+    "\u0061": 1
+  }
+}
+"#;
+    let mut s = Session::new(json(src));
+    let schema = r#"{"properties": {"o": {"properties": {
+        "a": {"type": "integer", "maximum": 5, "description": "how many"}}}}}"#;
+    s.apply_schema_text(SchemaSource::Local("./s.json".into()), Ok(schema.into()));
+    let a = vec![Seg::Key("\\u006f".into()), Seg::Key("\\u0061".into())];
+    assert!(matches!(
+        s.edit_hint(&a),
+        confy_core::schema::EditHint::Bounded { .. }
+    ));
+    assert!(s.schema_info(&a).unwrap().contains("how many"));
+    // An edit is checked again, both ways.
+    s.dispatch(Intent::ExpandAll);
+    s.dispatch(Intent::SetCursor(a.clone()));
+    s.dispatch(commit("9", None));
+    assert_eq!(text(&s), src.replace(": 1", ": 9"));
+    assert_eq!(s.schema_violations().len(), 1);
+    s.dispatch(commit("5", None));
+    assert!(s.schema_violations().is_empty());
+}
+
+#[test]
 fn keys_that_differ_only_in_how_they_are_written_clash() {
     let src = "{\n  \"a\": 1,\n  \"b\": 2,\n  \"o\": {\"\\u0061\": 7, \"q\\\"r\": 8}\n}\n";
     let clash = Err("key collision: a".to_string());

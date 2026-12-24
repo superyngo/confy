@@ -82,10 +82,7 @@ impl Session {
                 .as_ref()
                 .and_then(|s| s.raw.as_ref())
                 .map(|raw| {
-                    crate::schema::hints_edit::resolve_edit_hint(
-                        raw,
-                        &self.tree.key_path(&row.path),
-                    )
+                    crate::schema::hints_edit::resolve_edit_hint(raw, &self.schema_path(&row.path))
                 })
             {
                 if !options.is_empty() {
@@ -1078,7 +1075,7 @@ impl Session {
         let Some(raw) = state.raw.as_ref() else {
             return Some(new_repr.to_string());
         };
-        let hint = crate::schema::hints_edit::resolve_edit_hint(raw, &self.tree.key_path(path));
+        let hint = crate::schema::hints_edit::resolve_edit_hint(raw, &self.schema_path(path));
         let crate::schema::EditHint::Bounded {
             minimum,
             maximum,
