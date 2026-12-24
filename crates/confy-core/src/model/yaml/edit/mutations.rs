@@ -7,6 +7,7 @@ use super::block::{
     fragment_indent, insert_all, parse_map_entry_fragment, parses_as_live_entries,
     root_prefix_offset,
 };
+use super::flow::flow_scalar;
 use super::resolve::{reindent, resolve, resolve_in};
 use super::rows::{
     container_column, entry_column, insert_at, replace_with_comment, shares_dash_line, splice,
@@ -29,6 +30,12 @@ pub(crate) fn rename(idx: &YamlIndex, path: &[Seg], new_key: &str) -> Result<(),
     // literal quoted YAML key (e.g. `"a b"`, quotes included, straight from
     // the rename buffer) rather than a bare name, so the collision check can
     // compare it against siblings' *decoded* names on equal footing.
+    // A key in a `{…}` is quoted when it would split there.
+    let new_key = if entry.kind() == SyntaxKind::FLOW_ENTRY {
+        flow_scalar(new_key)
+    } else {
+        new_key.to_string()
+    };
     let probe = format!("{new_key}: 0\n");
     let new_entry = parse_map_entry_fragment(&probe).ok_or(MutateError::Illegal(
         "new key does not parse as a map entry".into(),

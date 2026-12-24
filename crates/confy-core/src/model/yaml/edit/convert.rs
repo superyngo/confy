@@ -3,7 +3,7 @@
 //! 2026-08-11 audit remediation).
 
 use super::block::{commit_reparse, entry_has_opaque_value, entry_key_text};
-use super::flow::{flow_member_line, node_in_flow};
+use super::flow::{flow_member_line, node_in_flow, one_item, row_splits};
 use super::resolve::resolve_in;
 use super::rows::{entry_column, replace_entry};
 use crate::model::document::MutateError;
@@ -327,13 +327,17 @@ pub(crate) fn flow_members_from_block(
                 }));
             }
         }
-        if is_map {
-            out.push(trimmed.to_string());
-        } else {
-            // Strip the leading `- ` of the sequence element.
-            let v = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-            out.push(v.to_string());
+        // Strip the leading `- ` of a sequence element.
+        let row = trimmed.strip_prefix("- ").filter(|_| !is_map);
+        let row = row.unwrap_or(trimmed);
+        // The same goes for a key, and for the first pair of a `- key: value` item.
+        if row_splits(row) {
+            return Err(MutateError::Illegal(format!(
+                "cannot collapse container to flow: quote the key or value in `{row}` first — , {{ }} [ ] or a leading ? or : is not safe there"
+            )));
         }
+        one_item(row)?;
+        out.push(row.to_string());
     }
     Ok(out)
 }

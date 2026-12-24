@@ -2,8 +2,10 @@
 //! (Task 15, 2026-08-11 audit remediation). Already a clearly delimited
 //! section per the original file's own `flow_*`/`*_flow_*` naming.
 
-use super::block::{commit_reparse, entry_key_text, is_keyed_line, item_key_name, key_colon};
+use super::block::{commit_reparse, entry_key_text, item_key_name, key_colon};
+use super::convert::encode_double;
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
+use crate::model::yaml::parse::lex;
 use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
 /// `true` if `node` sits inside an inline flow collection (so block-producing
@@ -238,13 +240,86 @@ pub(crate) fn rebuild_flow(
 /// it would swallow everything after it.
 fn refuse_comment(fragment: &str) -> Result<(), MutateError> {
     let text = format!("{}\n", fragment.trim());
-    let has_comment = crate::model::yaml::parse::parse(&text).is_ok_and(|green| {
-        SyntaxNode::new_root(green)
-            .descendants_with_tokens()
-            .any(|e| e.kind() == SyntaxKind::COMMENT)
-    });
-    if has_comment {
+    // By token: `x, y # c` alone is not a document, but its comment is still one.
+    if lex(&text).iter().any(|(k, _)| *k == SyntaxKind::COMMENT) {
         return Err(MutateError::Unsupported);
+    }
+    Ok(())
+}
+
+/// Is `text` a quoted scalar, a collection, or an anchor, alias or tag?
+fn not_plain(text: &str) -> bool {
+    text.starts_with(['"', '\'', '[', '{', '&', '*', '!'])
+}
+
+/// Is `text`, a key or a value, a plain scalar that cannot stand inside
+/// `{…}`/`[…]`? A flow indicator ends one there, and a leading `?` or `:` reads
+/// as a key or a value mark.
+fn splits_in_flow(text: &str) -> bool {
+    !not_plain(text) && (text.starts_with(['?', ':']) || text.contains([',', '{', '}', '[', ']']))
+}
+
+/// Does a one-line row (`key: value`, or a bare value) split in a flow collection?
+pub(crate) fn row_splits(row: &str) -> bool {
+    match row_colon(row) {
+        Some(c) => splits_in_flow(&row[..c]) || splits_in_flow(row[c + 1..].trim()),
+        None => splits_in_flow(row),
+    }
+}
+
+/// `text`, a key or a value, as a flow collection can hold it: double-quoted when
+/// it is a plain scalar that would split, or holds a `?`, which PyYAML does not
+/// read there. What is not plain stays as it is; [`one_item`] judges it.
+pub(crate) fn flow_scalar(text: &str) -> String {
+    if splits_in_flow(text) || !not_plain(text) && text.contains('?') {
+        format!("\"{}\"", encode_double(text.trim()))
+    } else {
+        text.to_string()
+    }
+}
+
+/// The key/value colon of a one-line row. Quotes and brackets inside a plain key
+/// (`a{: 1`) are text, which `key_colon` would take for structure.
+fn row_colon(row: &str) -> Option<usize> {
+    if not_plain(row) {
+        return key_colon(row);
+    }
+    row.match_indices(':')
+        .map(|(i, _)| i)
+        .find(|i| matches!(row.as_bytes().get(i + 1), None | Some(b' ' | b'\t')))
+}
+
+/// A row (`key: value`, or a bare value) as one flow item; the flag says keyed.
+fn flow_row(row: &str) -> (String, bool) {
+    match row_colon(row) {
+        Some(c) => {
+            let value = row[c + 1..].trim_start();
+            let gap = &row[c + 1..row.len() - value.len()];
+            let (key, value) = (flow_scalar(&row[..c]), flow_scalar(value));
+            (format!("{key}:{gap}{value}"), true)
+        }
+        None => (flow_scalar(row), false),
+    }
+}
+
+/// Refuse `item` when a flow collection would read it as several items, or close
+/// on it. The reparse cannot tell: `[a, b]` is as valid as `["a, b"]`.
+pub(crate) fn one_item(item: &str) -> Result<(), MutateError> {
+    use SyntaxKind::*;
+    let mut depth = 0usize;
+    for (kind, _) in lex(&format!("[{item}\n")) {
+        match kind {
+            L_BRACK | L_BRACE => depth += 1,
+            R_BRACK | R_BRACE if depth > 1 => depth -= 1,
+            R_BRACK | R_BRACE => depth = 0,
+            COMMA if depth == 1 => depth = 0,
+            _ => {}
+        }
+        if depth == 0 {
+            return Err(MutateError::Illegal(format!(
+                "`{item}` is not one value: put it in quotes"
+            )));
+        }
     }
     Ok(())
 }
@@ -261,11 +336,11 @@ pub(crate) fn replace_flow_entry(
         return Err(MutateError::Unsupported);
     }
     // A keyed `k: v` fragment is used as-is; a bare value re-uses the member's key.
-    let new_text = if is_keyed_line(frag) {
-        frag.to_string()
-    } else {
-        format!("{}: {frag}", entry_key_text(member))
+    let new_text = match flow_row(frag) {
+        (row, true) => row,
+        (value, false) => format!("{}: {value}", entry_key_text(member)),
     };
+    one_item(&new_text)?;
     let full = tree.to_string();
     // Splice over the member's span *without* its trailing whitespace, so the
     // collection's closing padding (`{ a: 1, b: 2 }`) survives the rewrite.
@@ -318,6 +393,8 @@ pub(crate) fn replace_flow_seq_element(
     if frag.contains('\n') {
         return Err(MutateError::Unsupported);
     }
+    let (elem, _) = flow_row(frag);
+    one_item(&elem)?;
     // Splice over the element's own span (trailing whitespace excluded) rather
     // than rebuilding the whole `[…]`, so an untouched element round-trips and
     // the collection's padding and separators are left exactly as authored.
@@ -325,7 +402,7 @@ pub(crate) fn replace_flow_seq_element(
     let (start, end) = *flow_item_spans(&full, flow)
         .get(ord)
         .ok_or(MutateError::NotFound)?;
-    let new_doc = format!("{}{}{}", &full[..start], frag, &full[end..]);
+    let new_doc = format!("{}{}{}", &full[..start], elem, &full[end..]);
     commit_reparse(tree, &new_doc, MutateError::Illegal)
 }
 
@@ -350,13 +427,16 @@ pub(crate) fn insert_flow(
     if frag.contains('\n') || frag == "-" || frag.starts_with("- ") {
         return Err(MutateError::Unsupported);
     }
+    let (row, keyed) = flow_row(frag);
+    one_item(&row)?;
     if flow.kind() == SyntaxKind::FLOW_MAP {
         // Build a single-line `key: value` member; a bare value gets a
         // suggested-or-placeholder key.
-        let member = if is_keyed_line(frag) {
-            frag.to_string()
+        let member = if keyed {
+            row
         } else {
-            format!("{}: {frag}", suggested_key.unwrap_or("placeholder"))
+            let key = flow_scalar(suggested_key.unwrap_or("placeholder"));
+            format!("{key}: {row}")
         };
         let mut members = flow_map_member_texts(flow);
         let new_key = item_key_name(&member);
@@ -379,6 +459,7 @@ pub(crate) fn insert_flow(
                         let candidate = crate::model::node::next_available_key(key, |c| {
                             existing.iter().any(|k| k == c)
                         });
+                        let candidate = flow_scalar(&candidate);
                         final_member = format!("{candidate}{}", &final_member[colon..]);
                     }
                 }
@@ -389,11 +470,7 @@ pub(crate) fn insert_flow(
         rebuild_flow(tree, flow, &members)
     } else {
         // A keyed row keeps its key in a one-key map, as in the other formats.
-        let elem = if is_keyed_line(frag) {
-            format!("{{{frag}}}")
-        } else {
-            frag.to_string()
-        };
+        let elem = if keyed { format!("{{{row}}}") } else { row };
         let mut elems = flow_seq_element_texts(flow);
         let idx = target.index.min(elems.len());
         elems.insert(idx, elem);

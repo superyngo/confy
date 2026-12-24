@@ -182,6 +182,14 @@ resolved node is then the *collection*, `ConvertKind` rejects an `Element(FLOW_S
 (`resolve_value_node`) — converting would retarget the parent sequence, and an in-flow item has no
 block form anyway.
 
+**Text entering a flow collection.** Inside `{…}`/`[…]` a plain key or value ends at `,` `{` `}`
+`[` `]`, and a leading `?` or `:` is a mark. `Insert`, `Move`, `Replace` and `Rename` therefore write
+such a key or value double-quoted (`flow::flow_scalar`; also with any `?`, which PyYAML does not read
+there), so `alice, bob` moved or typed into `[1]` is one item. A real `[a, b]` or `{a: 1}` stays a
+collection. What would still be several items (`'a', 'b'`, `*x, y`) is refused (`flow::one_item`): the
+reparse cannot tell, since the split text is valid too. The `K` switch block → flow quotes nothing; it
+refuses such a key or value.
+
 **Nesting cap.** Every backend parses by recursive descent (TOML through taplo), so container
 nesting is capped at `model::MAX_NESTING_DEPTH` (256): deeper input is a `ParseError`
 ("nesting deeper than 256 levels is not supported") at load, and a `MutateError::Fragment` for

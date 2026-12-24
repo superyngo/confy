@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-24
+
+- fix(yaml): text with a comma or bracket stays one item in a one-line collection. Moving, pasting, typing or renaming writes such a key or value in double quotes, so `alice, bob` into `[1]` gives `[1, "alice, bob"]` instead of three values, and `a{b` no longer saves a file other parsers refuse. Text that would still split is refused, and `K` to one line refuses an unsafe key as it did an unsafe value (B56)
+
 ### 2026-12-23
 
 - fix: show the tag's notes on the GitHub Release page instead of the commit message
