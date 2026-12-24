@@ -4,7 +4,10 @@ use confy_core::model::any_doc::AnyDocument;
 use confy_core::model::document::{
     ConfigDocument, DocFormat, KindTarget, Mutation, OnCollision, Target,
 };
-use confy_core::model::node::{Path, Seg};
+use confy_core::model::node::{Node, NodeKind, Path, Seg};
+
+mod common;
+use common::{Gen, Rng};
 
 fn at(path: &str) -> Path {
     let seg = |s: &str| match s.parse() {
@@ -222,4 +225,125 @@ fn a_list_item_with_several_rows_goes_under_a_key() {
         ),
         "l:\n  - 3\nm:\n  k:\n    x: 1\n    l_0: |\n      t\n"
     );
+}
+
+/// The keys and comments of the rows at `parent`.
+fn rows_at(src: &str, parent: &str) -> Vec<String> {
+    let doc = AnyDocument::from_str_as(src, DocFormat::Yaml).unwrap();
+    let tree = doc.project();
+    let rows = &tree.node_at(&at(parent)).unwrap().children;
+    rows.iter().map(|n| n.key.clone()).collect()
+}
+
+#[test]
+fn a_comment_above_the_next_row_belongs_to_that_row() {
+    let src = "b:\n  y: 2\n# about c\nc: 1\n";
+    assert_eq!(rows_at(src, ""), ["b", "# about c", "c"]);
+    assert_eq!(rows_at(src, "b"), ["y"]);
+    let delete = |src: &str, p: &str| apply(src, Mutation::Delete { path: at(p) });
+    let remark = |src: &str, p: &str| apply(src, Mutation::Remark { path: at(p) });
+    assert_eq!(delete(src, "b"), "# about c\nc: 1\n");
+    assert_eq!(mv(src, "b", "", 3), "# about c\nc: 1\nb:\n  y: 2\n");
+    assert_eq!(comment(src, "b", 1), "b:\n  y: 2\n  # c\n# about c\nc: 1\n");
+    // Two comments without a blank line between them are still two.
+    let both = "b:\n  y: 2\n  # in b\n# about c\nc: 1\n";
+    assert_eq!(rows_at(both, "b"), ["y", "# in b"]);
+    assert_eq!(delete(both, "b"), "# about c\nc: 1\n");
+    assert_eq!(delete(both, "b.1"), src);
+    // With a blank line, at any depth, below a list, and at the end of the file.
+    assert_eq!(
+        delete("b:\n  y: 2\n\n# about c\nc: 1\n", "b"),
+        "# about c\nc: 1\n"
+    );
+    let deep = "a:\n  b:\n    x: 1\n  # about c\n  c: 1\n# end\n";
+    assert_eq!(rows_at(deep, "a"), ["b", "# about c", "c"]);
+    assert_eq!(rows_at(deep, ""), ["a", "# end"]);
+    for list in ["b:\n- 1\n", "b:\n  - 1\n", "b:\n- x: 1\n  y: 2\n"] {
+        let src = format!("{list}# about c\nc: 1\n");
+        assert_eq!(delete(&src, "b"), "# about c\nc: 1\n", "{src}");
+    }
+    let items = "- a: 1\n# about the second\n- b: 1\n";
+    assert_eq!(delete(items, "0"), "# about the second\n- b: 1\n");
+    // A commented-out last row stays where it was.
+    for (src, row) in [
+        ("b:\n- 1\n- x: 1\n  y: 2\nc: 1\n", "b.1"),
+        ("b:\n  x: 1\n# low\n  y: 2\nc: 1\n", "b.y"),
+    ] {
+        let out = remark(src, row);
+        assert_eq!(rows_at(&out, ""), ["b", "c"], "{out}");
+    }
+    let out = remark("b:\n- 1\n- 2\nc: 1\n", "b.1");
+    assert_eq!(remark(&out, "b.1"), "b:\n- 1\n- 2\nc: 1\n");
+}
+
+#[test]
+fn a_comment_put_at_the_end_of_a_list_stays_in_the_list() {
+    let src = "b:\n- 1\n- 2\nc: 1\n";
+    let out = comment(src, "b", 2);
+    assert_eq!(out, "b:\n- 1\n- 2\n  # c\nc: 1\n");
+    assert_eq!(rows_at(&out, "b"), ["[0]", "[1]", "# c"]);
+    assert_eq!(comment(src, "b", 1), "b:\n- 1\n# c\n- 2\nc: 1\n");
+}
+
+/// Every row of random files, deleted on its own: the comments that go are the ones
+/// indented deeper than the row, up to the next line that is not.
+#[test]
+fn a_deleted_row_takes_only_the_comments_inside_it() {
+    fn paths(node: &Node, out: &mut Vec<(Path, usize)>) {
+        for n in &node.children {
+            if !matches!(n.kind, NodeKind::Comment(_)) {
+                out.push((n.path.clone(), n.text_range.start));
+                paths(n, out);
+            }
+        }
+    }
+    let mut rng = Rng(0x3c6e_f372);
+    let (mut deleted, mut kept_below) = (0, 0);
+    for _ in 0..1500 {
+        let src = Gen::document(DocFormat::Yaml, 1 + rng.below(1 << 60) as u64);
+        let doc = AnyDocument::from_str_as(&src, DocFormat::Yaml).unwrap();
+        let mut rows = Vec::new();
+        paths(&doc.project().root, &mut rows);
+        for (path, start) in rows {
+            let span = doc.node_text_spans(&path);
+            let Some(&(from, _)) = span.first() else {
+                continue;
+            };
+            let line = src[..from].rfind('\n').map_or(0, |i| i + 1);
+            // Rows on a dash's line, in a flow collection, or read-only.
+            if !src[line..from].trim().is_empty() || src[line..start.max(line)].contains('{') {
+                continue;
+            }
+            let mut doc = AnyDocument::from_str_as(&src, DocFormat::Yaml).unwrap();
+            let Ok(out) = doc.apply(Mutation::Delete { path: path.clone() }) else {
+                continue;
+            };
+            let indent = |l: &str| l.len() - l.trim_start().len();
+            let lines: Vec<&str> = src[line..].lines().collect();
+            let list = lines[0].trim_end().ends_with(':');
+            let deeper = |l: &str| indent(l) > indent(lines[0]);
+            let inside = |l: &str| {
+                l.trim().is_empty()
+                    || l.trim_start().starts_with("# c")
+                    || deeper(l)
+                    || list && indent(l) == indent(lines[0]) && l.trim_start().starts_with('-')
+            };
+            let end = (1..lines.len()).find(|&i| !inside(lines[i]));
+            let below = lines[1..end.unwrap_or(lines.len())].iter().rev();
+            // Right above the next row, and not indented like the inside of this one.
+            let below = below.take_while(|l| {
+                l.trim().is_empty() || l.trim_start().starts_with("# c") && !deeper(l)
+            });
+            for next in below.filter(|l| !l.trim().is_empty()) {
+                kept_below += 1;
+                let id = common::ids(next);
+                assert!(
+                    common::ids(&out).contains(&id[0]),
+                    "{path:?} took {next}\n{src}\n---\n{out}"
+                );
+            }
+            deleted += 1;
+        }
+    }
+    assert!(deleted > 5000 && kept_below > 500, "{deleted} {kept_below}");
 }

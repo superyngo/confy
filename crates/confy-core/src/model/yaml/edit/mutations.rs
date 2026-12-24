@@ -10,7 +10,7 @@ use super::block::{
 use super::flow::flow_scalar;
 use super::resolve::{reindent, resolve, resolve_in};
 use super::rows::{
-    container_column, entry_column, insert_at, replace_with_comment, shares_dash_line, splice,
+    container_column, entry_column, insert_at, replace_with_comment, rows, shares_dash_line, splice,
 };
 use crate::model::document::{MutateError, OnCollision, Target as MutTarget};
 use crate::model::node::{NodeKind, NodeTree, Seg};
@@ -207,7 +207,10 @@ pub(crate) fn comment_block_bounds(
                     break;
                 }
             }
-            SyntaxKind::COMMENT if newlines == 1 => newlines = 0,
+            SyntaxKind::COMMENT if newlines == 1 => {
+                newlines = 0;
+                end = usize::from(el.text_range().end());
+            }
             _ => break,
         }
         sib = el.next_sibling_or_token();
@@ -290,14 +293,36 @@ pub(crate) fn insert_comment(
     ) {
         return Err(MutateError::Unsupported);
     }
-    // Reindent the comment block to the container's indentation.
+    let offset = root_prefix_offset(tree, &target.parent);
+    let slot = target.index.saturating_sub(offset);
+    // Reindent the comment block to the container's indentation. Below the last
+    // element of a sequence that lines up with its key, only a deeper comment
+    // belongs to the sequence. After a `|` or `>` text that would be text.
+    let mut column = container_column(tree, &container);
+    let rows = rows(&container);
+    let last = !rows[slot.min(rows.len())..]
+        .iter()
+        .filter_map(|r| r.node.as_ref())
+        .any(|n| !n.text().to_string().contains(STAND_IN));
+    let after_text = rows[..slot.min(rows.len())]
+        .iter()
+        .rev()
+        .find_map(|r| r.node.as_ref()?.last_token())
+        .is_some_and(|t| {
+            t.parent()
+                .is_some_and(|p| p.kind() == SyntaxKind::BLOCK_SCALAR)
+        });
+    let parent = container
+        .parent()
+        .filter(|p| p.kind() == SyntaxKind::MAP_ENTRY);
+    if last && !after_text && parent.is_some_and(|p| entry_column(&p) == column) {
+        column += 2;
+    }
     let reindented = ensure_newline(&reindent(
         &ensure_newline(text),
         fragment_indent(text),
-        container_column(tree, &container),
+        column,
     ));
-    let offset = root_prefix_offset(tree, &target.parent);
-    let slot = target.index.saturating_sub(offset);
     insert_at(tree, &container, slot, &reindented, MutateError::Illegal).map(|_| ())
 }
 

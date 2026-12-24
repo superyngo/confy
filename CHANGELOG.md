@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(yaml): the comment above a row no longer goes with the table or list before it. Deleting, moving or commenting out that table took the comment along, and a conversion wrote it inside. The indentation decides now: a comment that is not indented deeper than the table's key belongs to the row below. Also, a comment indented less than the rows around it no longer becomes part of a multi-line text when they are moved (B88)
 - docs: record that the website has not been updated since about v1.3.4
 - docs: close `B21`, `B25`, `B31`, `B43` and `B60` as `D109`–`D113`; record that a YAML comment above a row goes with the table before it (B88)
 - fix(core): a conversion keeps every comment. To TOML, those in lists and empty tables and beside a header were dropped; to YAML, those beside a list's or table's own line and in empty ones. A TOML list with comments takes a line per element. A comment above a section now goes with that section; it ended up in the table before it. Files without comments convert as before

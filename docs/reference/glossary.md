@@ -195,8 +195,10 @@ and the next `[header]` is ambiguous. The projection decides by the **blank line
 *separated* from the following header by a blank line trails the **preceding** scope (a child of
 that table); a comment *hugging* the header (no blank) is the header's **leading** comment (a
 sibling at the header's parent scope). Inserting a comment as a table's last child right before an
-outer header therefore emits a separating blank line so it stays inside. (JSON/YAML have explicit
-`}`/dedent delimiters and need no such rule.) A leading comment is outside the Block of the
+outer header therefore emits a separating blank line so it stays inside. (JSON has an explicit `}`.
+In YAML the **indentation** decides: a comment below a block's last row is in the block when it is
+indented deeper than the block's key or dash, else it belongs to the row below it. A commented-out
+`- …` element stays in a list that lines up with its key.) A leading comment is outside the Block of the
 section above it: the multiline editor does not show it there, and delete, cut, copy, remark and
 the blank lines after that section leave it alone. Crossing the **0↔1** boundary re-parents a
 comment — no confirmation guards it, because the only way to do so is to edit the blank lines

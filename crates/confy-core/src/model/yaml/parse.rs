@@ -55,8 +55,8 @@ pub(crate) fn parse_file(src: &str) -> Result<GreenNode, (usize, String)> {
     }
     if p.line_head().is_some() {
         match p.line_head() {
-            Some(SyntaxKind::DASH) => p.parse_sequence(0, false),
-            _ => p.parse_mapping(0, false),
+            Some(SyntaxKind::DASH) => p.parse_sequence(0, 0, false),
+            _ => p.parse_mapping(0, 0, false),
         }
     }
     p.skip_trivia_lines();
@@ -191,7 +191,10 @@ impl Parser {
     /// Inspect the current line (does not consume): its indent width, the kind
     /// of its first content token, and whether it is blank / comment-only.
     fn peek_line(&self) -> LineInfo {
-        let mut j = self.pos;
+        self.line_at(self.pos)
+    }
+    /// The same for the line that starts at token `j`.
+    fn line_at(&self, mut j: usize) -> LineInfo {
         let mut indent = 0;
         if self.get(j) == Some(SyntaxKind::INDENT) {
             indent = self.tokens[j].1.chars().count();
@@ -296,6 +299,63 @@ impl Parser {
         }
     }
 
+    /// Take the blank and comment-only lines before the next row of a block
+    /// container (`SEQUENCE` when `seq`, else `MAPPING`) at `indent`. When no
+    /// row follows, the last comments of the run that are indented less than
+    /// `floor` are left for an outer container. `floor` is one past the parent's
+    /// indent, so a comment lined up with the parent goes with the row below it.
+    ///
+    /// The elements of a sequence may line up with the parent. There, a
+    /// commented-out element stays with the sequence.
+    fn skip_container_trivia(&mut self, indent: usize, floor: usize, seq: bool) {
+        let row_follows = self
+            .peek_line_after_trivia()
+            .is_some_and(|l| l.indent == indent && (l.head == Some(SyntaxKind::DASH)) == seq);
+        if row_follows {
+            self.skip_trivia_lines();
+            return;
+        }
+        // Whether the comments so far are all elements, and how many lines stay.
+        let mut elements = seq && indent < floor;
+        let mut keep = 0;
+        let mut start = self.pos;
+        for n in 1.. {
+            let li = self.line_at(start);
+            if self.get(start).is_none() || !(li.blank || li.comment) {
+                break;
+            }
+            if li.comment {
+                let deep = li.indent >= floor;
+                elements = elements && (deep || self.commented_element(start, keep > 0));
+                if deep || elements {
+                    keep = n;
+                }
+            }
+            while self.get(start).is_some_and(|k| k != SyntaxKind::NEWLINE) {
+                start += 1;
+            }
+            start += 1;
+        }
+        for _ in 0..keep {
+            self.bump_line();
+        }
+        while self.at().is_some() && self.peek_line().blank {
+            self.bump_line();
+        }
+    }
+
+    /// Is the comment on the line at `start` a commented-out `- …` element or,
+    /// `after` one, a further line of it?
+    fn commented_element(&self, start: usize, after: bool) -> bool {
+        let comment = self.tokens[start..]
+            .iter()
+            .find(|(k, _)| *k == SyntaxKind::COMMENT);
+        let text = comment.map_or("", |(_, t)| t.trim_end());
+        let text = text.strip_prefix('#').unwrap_or(text);
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        text == "-" || text.starts_with("- ") || (after && text.starts_with(' '))
+    }
+
     /// Does this line contain a top-level `COLON` before its `NEWLINE`?
     /// (Used to tell a compact mapping `- k: v` from a plain element `- v`.)
     fn line_has_colon(&self) -> bool {
@@ -316,7 +376,7 @@ impl Parser {
 
     // ---- block mapping --------------------------------------------------
 
-    fn parse_mapping(&mut self, indent: usize, first_inline: bool) {
+    fn parse_mapping(&mut self, indent: usize, floor: usize, first_inline: bool) {
         self.builder.start_node(SyntaxKind::MAPPING.into());
         if !self.enter() {
             self.builder.finish_node();
@@ -325,7 +385,7 @@ impl Parser {
         let mut first = first_inline;
         loop {
             if !first {
-                self.skip_trivia_lines();
+                self.skip_container_trivia(indent, floor, false);
                 let li = self.peek_line();
                 if li.head.is_none() || li.indent != indent || li.head == Some(SyntaxKind::DASH) {
                     break;
@@ -391,7 +451,7 @@ impl Parser {
 
     // ---- block sequence -------------------------------------------------
 
-    fn parse_sequence(&mut self, indent: usize, first_inline: bool) {
+    fn parse_sequence(&mut self, indent: usize, floor: usize, first_inline: bool) {
         self.builder.start_node(SyntaxKind::SEQUENCE.into());
         if !self.enter() {
             self.builder.finish_node();
@@ -400,7 +460,7 @@ impl Parser {
         let mut first = first_inline;
         loop {
             if !first {
-                self.skip_trivia_lines();
+                self.skip_container_trivia(indent, floor, true);
                 let li = self.peek_line();
                 if li.head != Some(SyntaxKind::DASH) || li.indent != indent {
                     break;
@@ -438,20 +498,20 @@ impl Parser {
                     !l.blank && !l.comment && l.indent > indent && l.head != Some(SyntaxKind::DASH)
                 });
                 if deeper_dash {
-                    self.parse_sequence(li.as_ref().unwrap().indent, false);
+                    self.parse_sequence(li.as_ref().unwrap().indent, indent + 1, false);
                 } else if deeper_map {
-                    self.parse_mapping(li.as_ref().unwrap().indent, false);
+                    self.parse_mapping(li.as_ref().unwrap().indent, indent + 1, false);
                 } else if self.pending_deeper_comment(indent) {
                     // Same comment-only child wrap as `parse_value`: a `- `
                     // entry whose deeper trivia holds only comment lines
                     // (e.g. all sibling elements were remarked) keeps them
                     // visible and re-addressable as its own child block.
                     self.builder.start_node(SyntaxKind::MAPPING.into());
-                    self.skip_trivia_lines();
+                    self.skip_container_trivia(indent + 1, indent + 1, false);
                     self.builder.finish_node(); // MAPPING
                 }
             }
-            Some(SyntaxKind::DASH) => self.parse_sequence(content_col, true),
+            Some(SyntaxKind::DASH) => self.parse_sequence(content_col, indent + 1, true),
             Some(SyntaxKind::BLOCK_HEADER) => self.parse_block_scalar(indent),
             Some(SyntaxKind::ANCHOR | SyntaxKind::ALIAS | SyntaxKind::TAG) => {
                 self.parse_opaque_value(indent)
@@ -460,7 +520,7 @@ impl Parser {
             Some(SyntaxKind::L_BRACK) => self.parse_flow_or_opaque(SyntaxKind::FLOW_SEQ),
             _ => {
                 if self.line_has_colon() {
-                    self.parse_mapping(content_col, true);
+                    self.parse_mapping(content_col, indent + 1, true);
                 } else {
                     self.parse_scalar_value();
                 }
@@ -493,9 +553,9 @@ impl Parser {
                         && l.head != Some(SyntaxKind::DASH)
                 });
                 if dash_child {
-                    self.parse_sequence(li.as_ref().unwrap().indent, false);
+                    self.parse_sequence(li.as_ref().unwrap().indent, parent_indent + 1, false);
                 } else if map_child {
-                    self.parse_mapping(li.as_ref().unwrap().indent, false);
+                    self.parse_mapping(li.as_ref().unwrap().indent, parent_indent + 1, false);
                 } else if self.pending_deeper_comment(parent_indent) {
                     // No live child block follows, but deeper comment-only
                     // trivia does (e.g. every entry of a nested table was
@@ -504,7 +564,7 @@ impl Parser {
                     // re-addressable (un-remark) — instead of being swallowed
                     // invisibly into this entry.
                     self.builder.start_node(SyntaxKind::MAPPING.into());
-                    self.skip_trivia_lines();
+                    self.skip_container_trivia(parent_indent + 1, parent_indent + 1, false);
                     self.builder.finish_node(); // MAPPING
                 }
             }

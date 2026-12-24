@@ -19,6 +19,11 @@ impl Rng {
     }
 }
 
+enum Place {
+    AfterDash,
+    UnderKey,
+}
+
 /// Builds documents in which every scalar and comment holds a unique
 /// six-digit number, so what survived an edit can be read off the text.
 pub struct Gen {
@@ -41,7 +46,7 @@ impl Gen {
             }
             Toml => g.toml(),
             Yaml => {
-                g.yaml(0, false);
+                g.yaml(0, 0, None);
                 // Some files have no final newline.
                 if g.rng.one_in(4) && !g.out.ends_with("\n\n") {
                     g.out.pop();
@@ -164,9 +169,12 @@ impl Gen {
 
     /// A block map or list, its first entry behind the dash it belongs to when
     /// `on_dash`.
-    fn yaml(&mut self, depth: usize, mut on_dash: bool) {
-        let pad = "  ".repeat(depth);
-        let map = self.rng.one_in(2);
+    /// A block at column `col`. `list` says that it starts right after a dash, or
+    /// that it is a list lined up with its key.
+    fn yaml(&mut self, depth: usize, col: usize, list: Option<Place>) {
+        let pad = " ".repeat(col);
+        let mut on_dash = matches!(list, Some(Place::AfterDash));
+        let map = !matches!(list, Some(Place::UnderKey)) && self.rng.one_in(2);
         for i in 0..1 + self.rng.below(4) {
             if !on_dash {
                 if self.rng.one_in(6) {
@@ -213,11 +221,20 @@ impl Gen {
                 }
                 3 if !map => {
                     self.out.push(' ');
-                    self.yaml(depth + 1, true);
+                    self.yaml(depth + 1, col + 2, Some(Place::AfterDash));
+                }
+                4 if map => {
+                    self.out.push('\n');
+                    self.yaml(depth + 1, col, Some(Place::UnderKey));
                 }
                 _ => {
                     self.out.push('\n');
-                    self.yaml(depth + 1, false);
+                    self.yaml(depth + 1, col + 2, None);
+                    // At the end of the block, sometimes indented a little less.
+                    let pad = " ".repeat(col + 1 + self.rng.below(2));
+                    if self.rng.one_in(3) {
+                        self.comment(&pad, "#");
+                    }
                 }
             }
         }

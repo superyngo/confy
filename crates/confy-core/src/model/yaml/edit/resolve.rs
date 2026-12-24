@@ -9,7 +9,8 @@ use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 
 /// Re-indent every line of `fragment` from `from` leading spaces to `to`.
 /// Literal/folded block-scalar bodies shift with their header (uniform shift of
-/// all lines preserves their *relative* indentation). Blank lines stay blank.
+/// all lines preserves their *relative* indentation). A comment indented less than
+/// `from` goes to `to`. Blank lines stay blank.
 pub(crate) fn reindent(fragment: &str, from: usize, to: usize) -> String {
     let mut out = String::with_capacity(fragment.len());
     for line in fragment.split_inclusive('\n') {
@@ -22,7 +23,8 @@ pub(crate) fn reindent(fragment: &str, from: usize, to: usize) -> String {
             out.push_str(nl);
             continue;
         }
-        let stripped = content.strip_prefix(&" ".repeat(from)).unwrap_or(content);
+        let spaces = content.len() - content.trim_start_matches(' ').len();
+        let stripped = &content[spaces.min(from)..];
         out.push_str(&" ".repeat(to));
         out.push_str(stripped);
         out.push_str(nl);
@@ -93,10 +95,8 @@ pub(crate) fn extent_end_offset(
             usize::from(n.text_range().end())
         }
         // A comment *block*: past its last `#` line. Consecutive lines project
-        // as one Comment node, so the run follows the whole block — and the
-        // lexer does **not** merge the run, so the indexed token covers only
-        // the block's first line and the rest has to be walked.
-        Target::Comment(t) => comment_block_end(usize::from(t.text_range().end()), &full),
+        // as one Comment node, so the run follows the whole block.
+        Target::Comment(t) => super::mutations::comment_block_bounds(&t).1,
         Target::Opaque(_) => return Err(MutateError::Unsupported),
     };
 
@@ -106,21 +106,4 @@ pub(crate) fn extent_end_offset(
         return Err(MutateError::Unsupported);
     }
     Ok(crate::model::blank_lines::anchor_at(&full, at))
-}
-
-/// The byte offset just past the last `#` line of the comment block whose
-/// first line ends at `first_line_end`: consecutive comment lines, ended by a
-/// blank line or any real node — the same run `CommentAccumulator` merges into
-/// one projected node.
-pub(crate) fn comment_block_end(first_line_end: usize, full: &str) -> usize {
-    let mut end = crate::model::blank_lines::line_boundary_at(full, first_line_end);
-    loop {
-        let rest = &full[end..];
-        let line = rest.split_inclusive('\n').next().unwrap_or("");
-        if line.trim_start().starts_with('#') {
-            end += line.len();
-        } else {
-            return end;
-        }
-    }
 }
