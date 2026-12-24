@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 2026-12-24
 
 - fix(yaml): text with a comma or bracket stays one item in a one-line collection. Moving, pasting, typing or renaming writes such a key or value in double quotes, so `alice, bob` into `[1]` gives `[1, "alice, bob"]` instead of three values, and `a{b` no longer saves a file other parsers refuse. Text that would still split is refused, and `K` to one line refuses an unsafe key as it did an unsafe value (B56)
+- docs: close the one-line YAML fix in the backlog and open what it turned up. `B56` moves to Done as `D68`. New: `B61`, invalid one-line collections that open and are misread, `B62`, a typed `x: y` that turns a list read-only, `B63`, TOML conversion refusing number-like keys, and `B64`, a space before a key's colon
 
 ### 2026-12-23
 
