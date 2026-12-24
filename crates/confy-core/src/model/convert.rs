@@ -398,7 +398,18 @@ fn items_of(
         if src.skip_opaque && is_opaque(child) {
             continue;
         }
-        let value = node_value(child, src, warnings)?;
+        let mut value = node_value(child, src, warnings)?;
+        // A YAML key with only comments under it holds null, not an empty table.
+        if src.format == DocFormat::Yaml
+            && child.format == Format::Block
+            && !child.children.is_empty()
+            && child.children.iter().all(is_comment)
+        {
+            if let Value::Map(inner) | Value::Seq(inner) = value {
+                out.extend(inner);
+            }
+            value = Value::Null;
+        }
         let key = match child.path.last() {
             // JSON keeps the key as written, and the path of a repeated one has
             // its position; the other two decode it.

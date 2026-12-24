@@ -439,6 +439,18 @@ fn comments_in_yaml() {
 }
 
 #[test]
+fn a_yaml_key_with_only_comments_under_it_is_null() {
+    check(
+        "r: # one\n  # two\n  # three\nl:\n  - # four\n  - 1\ne: {}\n",
+        Yaml,
+        Json,
+        "{\n  // two\n  // three\n  \"r\": null, // one\n  \"l\": [\n    null, // four\n    1\n  ],\n  \"e\": {}\n}\n",
+    );
+    let refused = |src| try_conv(src, Yaml, Toml).err().unwrap();
+    assert_eq!(refused("r:\n  # two\n"), refused("r:\n"));
+}
+
+#[test]
 fn a_date_like_key_survives_as_a_toml_header() {
     check(
         "{\"2024-01-01\": {\"x\": 1}, \"2024-01-01-b\": {\"x\": 1}}\n",
