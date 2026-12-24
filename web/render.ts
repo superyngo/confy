@@ -294,6 +294,8 @@ export function renderTree(
     });
   });
 
+  // The hint has no row key, so the reconcile below would keep it.
+  treeEl.querySelector(".tree-empty")?.remove();
   const existing = new Map<string, HTMLElement>();
   for (const child of Array.from(treeEl.children)) {
     const key = (child as HTMLElement).dataset.path;

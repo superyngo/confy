@@ -43,7 +43,11 @@ async function bundleSource(contents) {
 
 // `wirePanel` installs document-level listeners for the touch swipe and the
 // desktop wheel.
-globalThis.document = { addEventListener() {}, removeEventListener() {} };
+const documentListeners = [];
+globalThis.document = {
+  addEventListener: (type) => documentListeners.push(type),
+  removeEventListener() {},
+};
 
 const { wirePanel } = await bundleSource(`export { wirePanel } from "./panel.ts";`);
 
@@ -156,6 +160,14 @@ console.log("\n-- panel value field: a typed edit still commits exactly once --"
   ve.blur();
   const commits = intents.filter((i) => typeof i === "object" && "CommitEdit" in i);
   check("exactly one CommitEdit for change-then-blur", commits.length === 1, JSON.stringify(intents));
+}
+
+console.log("\n-- panel value field: re-rendering adds no document listener --");
+{
+  const before = documentListeners.length;
+  for (let i = 0; i < 5; i++) wire("0xFF");
+  check("one pointerdown listener for every render", documentListeners.filter((t) => t === "pointerdown").length === 1);
+  check("later renders add none", documentListeners.length === before, JSON.stringify(documentListeners));
 }
 
 process.exit(failures === 0 ? 0 : 1);

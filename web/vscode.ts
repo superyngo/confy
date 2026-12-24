@@ -35,13 +35,21 @@ export function onHostMessage(handler: (msg: HostToWebview) => void): () => void
   return () => window.removeEventListener("message", listener);
 }
 
+// Schema replies carry no id, so the first one after a request is taken as its
+// answer. A reload can ask again while the old answer is still on its way:
+// requests therefore wait for the one before them.
+let lastSchemaRequest: Promise<unknown> = Promise.resolve();
+function afterLastSchemaRequest(ask: () => Promise<string>): Promise<string> {
+  const mine = lastSchemaRequest.then(ask);
+  lastSchemaRequest = mine.catch(() => {});
+  return mine;
+}
+
 // Ask the extension host to read a schema file by path relative to the open
 // document's directory (the webview itself has no filesystem access — see
-// fs.ts's readSiblingFile, whose VS Code branch calls this). Id-less: only
-// one schema fetch is ever in flight per Session, so the first `schema-file`/
-// `schema-file-error` reply after the request is assumed to be its answer.
+// fs.ts's readSiblingFile, whose VS Code branch calls this).
 export function requestSchemaFile(relativePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return afterLastSchemaRequest(() => new Promise((resolve, reject) => {
     const stop = onHostMessage((msg) => {
       if (msg.type === "schema-file") {
         stop();
@@ -52,16 +60,15 @@ export function requestSchemaFile(relativePath: string): Promise<string> {
       }
     });
     post({ type: "read-schema-file", relativePath });
-  });
+  }));
 }
 
 // Ask the extension host to fetch a remote schema URL — the webview's CSP
 // `connect-src` blocks arbitrary external fetches; the extension host has
 // unsandboxed Node network access instead (see fs.ts's fetchUrlFile, whose
-// VS Code branch calls this). Id-less, same one-in-flight assumption as
-// requestSchemaFile.
+// VS Code branch calls this).
 export function requestSchemaUrl(url: string): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return afterLastSchemaRequest(() => new Promise((resolve, reject) => {
     const stop = onHostMessage((msg) => {
       if (msg.type === "schema-url") {
         stop();
@@ -72,7 +79,7 @@ export function requestSchemaUrl(url: string): Promise<string> {
       }
     });
     post({ type: "read-schema-url", url });
-  });
+  }));
 }
 
 // VS Code stamps the active theme kind on <body> (`vscode-light` /

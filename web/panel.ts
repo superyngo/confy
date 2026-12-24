@@ -57,6 +57,32 @@ interface ValueNudgeGesture {
   nudgeRepr: (path: Path, text: string, delta: number) => string | undefined;
 }
 let nudgeGesture: ValueNudgeGesture | null = null;
+// The numeric value field on screen, replaced on every panel render. One
+// document listener reads it; a listener per render would pile up.
+let nudgeField: Pick<ValueNudgeGesture, "path" | "input" | "nudgeRepr"> | null = null;
+let nudgeStartWired = false;
+function installNudgeStartListener(): void {
+  if (nudgeStartWired) return;
+  nudgeStartWired = true;
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType !== "touch") return; // desktop mouse drag keeps native text selection
+      // Only while this field is the active inline edit.
+      if (!nudgeField || document.activeElement !== nudgeField.input) return;
+      installValueNudgeListeners();
+      nudgeGesture = {
+        ...nudgeField,
+        pointerId: e.pointerId,
+        originX: e.clientX,
+        originY: e.clientY,
+        lastStep: 0,
+        engaged: false,
+      };
+    },
+    { capture: true },
+  );
+}
 let nudgeListenersWired = false;
 function installValueNudgeListeners(): void {
   if (nudgeListenersWired) return;
@@ -398,25 +424,8 @@ export function wirePanel(
     // has no natural two-value mapping.
     if (st === "Integer" || st === "Float") {
       ve.style.touchAction = "pan-y"; // let vertical sheet/page scroll pass through natively; only horizontal is intercepted below
-      document.addEventListener(
-        "pointerdown",
-        (e) => {
-          if (e.pointerType !== "touch") return; // desktop mouse drag keeps native text selection
-          if (document.activeElement !== ve) return; // only while this field is the active inline edit
-          installValueNudgeListeners();
-          nudgeGesture = {
-            pointerId: e.pointerId,
-            originX: e.clientX,
-            originY: e.clientY,
-            lastStep: 0,
-            engaged: false,
-            path,
-            input: ve,
-            nudgeRepr,
-          };
-        },
-        { capture: true },
-      );
+      nudgeField = { path, input: ve, nudgeRepr };
+      installNudgeStartListener();
     }
   }
   // Schema-enum picker select (active once BeginEdit resolves

@@ -101,8 +101,8 @@ let snap: SessionSnapshot | null = null;
 let fileHandle: FsHandle | null = null;
 let fileName: string | null = "sample";
 // Guards `schema_fetch_request` (§comment-advisory follow-up issue #2): see
-// web/ui.ts's identical flag for the rationale.
-let schemaFetchInFlight = false;
+// web/ui.ts's identical variable for the rationale.
+let schemaFetchFor: Session | null = null;
 // Tree vs read-only Raw text view vs Raw write mode. Touch never reaches
 // `"write"` (R18/R19: every text edit routes to the sheet, not a write-mode
 // pane) but shares the tri-state shape with the desktop host (T6).
@@ -685,11 +685,13 @@ function render() {
   // Async host I/O the snapshot requested.
   if (snap.external_edit) openExternalEdit(snap.external_edit);
   if (snap.convert_write) void doConvertWrite(io, snap.convert_write[0], snap.convert_write[1]);
-  if (snap.schema_fetch_request && !schemaFetchInFlight) {
-    schemaFetchInFlight = true;
-    void resolveSchemaFetchRequest(io, session!, snap.schema_fetch_request, fileHandle?.path ?? null).then(
+  if (snap.schema_fetch_request && schemaFetchFor !== session) {
+    const asked = session!;
+    schemaFetchFor = asked;
+    void resolveSchemaFetchRequest(io, asked, snap.schema_fetch_request, fileHandle?.path ?? null, () => session === asked).then(
       (next) => {
-        schemaFetchInFlight = false;
+        if (!next) return;
+        schemaFetchFor = null;
         snap = next;
         if (snap.schema_status?.load_error) {
           snap = session!.dispatch({
@@ -1796,6 +1798,10 @@ function openText(
   const next = replaceSession(session, text, format, io.err);
   if (!next) return;
   session = next;
+  // The new Session starts unfiltered, so the box does too.
+  clearTimeout(searchTimer);
+  searchInput.value = "";
+  searchInput.parentElement!.classList.remove("has-val");
   // The new Session carries a new diag ring whose `seq` restarts at 0 — see
   // `resetDiagCursor`. This is the one site that swaps the session.
   resetDiagCursor();
@@ -1847,18 +1853,17 @@ async function replaceDocument(...args: Parameters<typeof openText>): Promise<bo
 // BOTH `tauriOpenedUrls()` (drained at boot) and a possibly-already-live
 // `"opened"` listener — dedupe here so a cold start never opens the same URL
 // twice (which double-frees the previous `Session` and crashes the wasm).
-const openedUrlsHandled = new Set<string>();
+// Null once the cold start is over: from then on each request is a new one.
+let coldStartUrls: Set<string> | null = new Set();
 async function openOpenedUrl(url: string): Promise<void> {
-  if (openedUrlsHandled.has(url)) return;
-  openedUrlsHandled.add(url);
+  if (coldStartUrls?.has(url)) return;
+  coldStartUrls?.add(url);
   const opened = await openTauriPath(url);
   if (!opened) {
     io.err(t("web.menu.recentGone"));
     return;
   }
-  // Declined: the same file may be opened again later.
-  if (!(await replaceDocument(opened.text, formatFromName(opened.name), opened.handle, opened.name)))
-    openedUrlsHandled.delete(url);
+  await replaceDocument(opened.text, formatFromName(opened.name), opened.handle, opened.name);
 }
 
 async function doOpen() {
@@ -2394,6 +2399,7 @@ async function main() {
   } else {
     loadSample("toml", openSample);
   }
+  coldStartUrls = null;
 }
 
 void main();

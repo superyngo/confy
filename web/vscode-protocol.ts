@@ -63,10 +63,10 @@ export type WebviewToHost =
   | { type: "parse-error"; message: string }
   // Ask the host to read a schema file by path relative to the open
   // document's directory (absolute paths pass through untouched — same
-  // resolution rule as the Tauri host's `readSiblingFile`). Id-less: only
-  // one schema fetch is ever in flight per Session at a time.
+  // resolution rule as the Tauri host's `readSiblingFile`). Id-less: the
+  // webview sends one schema request at a time.
   | { type: "read-schema-file"; relativePath: string }
   // Ask the host to fetch a remote schema URL — the webview's CSP
-  // `connect-src` only allows same-origin webview resources. Id-less: only
-  // one schema fetch is ever in flight per Session at a time.
+  // `connect-src` only allows same-origin webview resources. Id-less: the
+  // webview sends one schema request at a time.
   | { type: "read-schema-url"; url: string };

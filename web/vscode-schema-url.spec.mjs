@@ -36,6 +36,8 @@ globalThis.window = {
     if (type === "message") messageListeners = messageListeners.filter((l) => l !== listener);
   },
 };
+// A request waits for the one before it, so it is posted a few microtasks later.
+const sent = () => new Promise((r) => setTimeout(r));
 function replyFromHost(data) {
   for (const listener of messageListeners) listener({ data });
 }
@@ -56,6 +58,7 @@ console.log("-- requestSchemaUrl() --");
 {
   posted.length = 0;
   const promise = requestSchemaUrl("https://example.com/schema.json");
+  await sent();
   check("posted a read-schema-url request", posted.length === 1 && posted[0].type === "read-schema-url");
   check("request carries the url", posted[0]?.url === "https://example.com/schema.json");
   replyFromHost({ type: "schema-url", text: '{"type":"object"}' });
@@ -65,6 +68,7 @@ console.log("-- requestSchemaUrl() --");
 {
   posted.length = 0;
   const promise = requestSchemaUrl("https://example.com/missing.json");
+  await sent();
   replyFromHost({ type: "schema-url-error", message: "HTTP 404 Not Found" });
   let rejected = false;
   let message = "";
@@ -76,6 +80,21 @@ console.log("-- requestSchemaUrl() --");
   }
   check("rejects on schema-url-error", rejected);
   check("rejection carries the host's message", message === "HTTP 404 Not Found");
+}
+
+{
+  // B29: replies carry no id, so a second request must not be answered by the
+  // reply to the first — nor get stuck behind a failed one.
+  posted.length = 0;
+  const first = requestSchemaUrl("https://example.com/old.json").catch((e) => e.message);
+  const second = requestSchemaUrl("https://example.com/new.json");
+  await sent();
+  check("a second request waits for the first", posted.length === 1, JSON.stringify(posted));
+  replyFromHost({ type: "schema-url-error", message: "HTTP 500" });
+  check("the first gets its own answer", (await first) === "HTTP 500");
+  await sent();
+  replyFromHost({ type: "schema-url", text: "new" });
+  check("the second gets its own answer", (await second) === "new" && posted[1]?.url.endsWith("new.json"));
 }
 
 console.log(failures === 0 ? "\nALL VSCODE SCHEMA-URL CHECKS PASSED" : `\n${failures} FAILURES`);

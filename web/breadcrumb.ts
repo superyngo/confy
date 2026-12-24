@@ -72,15 +72,26 @@ let treeExpanded = new Set<string>(); // JSON.stringify(path) keys
 // thrash the breadcrumb path underfoot. `null` means "not frozen": the bar
 // tracks the live cursor as usual.
 let frozenPath: Path | null = null;
+let jumping = false; // a segment click's own re-render, the one that stays frozen
+let redrawBar: (() => void) | null = null;
 
 function closeMenu(): void {
   openMenu?.remove();
   openMenu = null;
 }
 
+/** Close the popup and let the bar catch up with the cursor. */
+function dismissMenu(): void {
+  closeMenu();
+  frozenPath = null;
+  redrawBar?.();
+}
+
 // ---- bar ----
 export function renderCrumbs(bar: HTMLElement, snap: SessionSnapshot, deps: CrumbDeps): void {
   closeMenu();
+  redrawBar = () => renderCrumbs(bar, snap, deps);
+  if (!jumping) frozenPath = null; // the popup is gone, so browsing is over
   const cur = frozenPath ?? snap.cursor;
   const parts: string[] = [
     `<button class="crumb${cur.length === 0 ? " current" : ""}" data-i="0" title="${t("web.crumbs.root.title")}">⌂</button>`,
@@ -109,14 +120,15 @@ export function renderCrumbs(bar: HTMLElement, snap: SessionSnapshot, deps: Crum
       if (openMenu && openMenu.dataset.kind === "node" && openMenu.dataset.i === b.dataset.i) {
         // Re-clicking the same segment: close the panel and finalize —
         // the bar now catches up to wherever the cursor ended up.
-        closeMenu();
-        frozenPath = null;
+        dismissMenu();
         return;
       }
       // First segment click of a browsing session: freeze the bar at its
       // current (pre-jump) path so hopping between segments doesn't move it.
       if (frozenPath === null) frozenPath = cur;
+      jumping = true;
       deps.jump(path); // synchronous dispatch + re-render (bar stays frozen)
+      jumping = false;
       const freshAnchor = bar.querySelector<HTMLElement>(`button.crumb[data-i="${b.dataset.i}"]`);
       if (freshAnchor) openTree(freshAnchor, deps, path, "node");
     }),
@@ -134,7 +146,7 @@ export function renderCrumbs(bar: HTMLElement, snap: SessionSnapshot, deps: Crum
 // ---- mini-tree popup ----
 function openTree(anchor: HTMLElement, deps: CrumbDeps, highlight: Path, kind: "node" | "sep"): void {
   if (openMenu?.dataset.i === anchor.dataset.i && openMenu?.dataset.kind === kind) {
-    closeMenu(); // second click on the same trigger toggles the popup off
+    dismissMenu(); // second click on the same trigger toggles the popup off
     return;
   }
   closeMenu();
@@ -217,7 +229,7 @@ export function wireCrumbDismiss(): void {
       !openMenu.contains(ev.target as Node) &&
       !(ev.target as Element).closest(".crumbs")
     ) {
-      closeMenu();
+      dismissMenu();
     }
   });
   // Capture phase so an open popup swallows Escape before the app's global
@@ -226,7 +238,7 @@ export function wireCrumbDismiss(): void {
     "keydown",
     (ev) => {
       if (ev.key === "Escape" && openMenu) {
-        closeMenu();
+        dismissMenu();
         ev.stopPropagation();
         ev.preventDefault();
       }

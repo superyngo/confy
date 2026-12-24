@@ -191,9 +191,9 @@ successful reload — a rare, accepted wart. The pause clears the moment a later
 **Expansion + cursor restore on `text-changed`.** A successful reload captures the
 expanded-branch set and cursor path before rebuilding the Session, then replays them by
 path afterward (`captureTreeState`/`restoreTreeState`) — parents precede children in row
-order, so expanding in order always finds the child row once its parent is open. An
-in-flight inline edit, modal, selection, or filter is discarded by the reload; this is
-accepted (it matches revert semantics).
+order, so expanding in order always finds the child row once its parent is open. The
+search text and its exact mode are applied again. An in-flight inline edit, modal, selection,
+or type filter is discarded by the reload; this is accepted (it matches revert semantics).
 
 ## Title-bar tab swap
 

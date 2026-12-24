@@ -100,9 +100,10 @@ let fileName: string | null = null;
 // request now persists across dispatches until `apply_schema_text` resolves
 // it (no longer drained on every unrelated dispatch), so `render()` can be
 // called again for an unrelated reason while a fetch is still in flight —
-// without this flag it would fire a duplicate concurrent fetch for the same
-// source.
-let schemaFetchInFlight = false;
+// without this it would fire a duplicate concurrent fetch for the same
+// source. It names the session that asked: a document opened meanwhile is a
+// new session and may fetch its own schema at once.
+let schemaFetchFor: Session | null = null;
 
 // ---- DOM ----
 function $<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -327,6 +328,7 @@ function openText(
   session = next;
   // A VS Code reload keeps the user's typing: `rearmRawWriteAfterReload`.
   if (!hostInitiated) dropRawWrite();
+  setSearchText(""); // the new Session starts unfiltered
   // The new Session carries a new diag ring whose `seq` restarts at 0 — see
   // `resetDiagCursor`. This is the one site that swaps the session.
   resetDiagCursor();
@@ -1055,11 +1057,13 @@ function render() {
       void doConvertWrite(io, snap.convert_write[0], snap.convert_write[1]);
     }
   }
-  if (snap.schema_fetch_request && !schemaFetchInFlight) {
-    schemaFetchInFlight = true;
-    void resolveSchemaFetchRequest(io, session!, snap.schema_fetch_request, fileHandle?.path ?? null).then(
+  if (snap.schema_fetch_request && schemaFetchFor !== session) {
+    const asked = session!;
+    schemaFetchFor = asked;
+    void resolveSchemaFetchRequest(io, asked, snap.schema_fetch_request, fileHandle?.path ?? null, () => session === asked).then(
       (next) => {
-        schemaFetchInFlight = false;
+        if (!next) return;
+        schemaFetchFor = null;
         snap = next;
         if (snap.schema_status?.load_error) {
           snap = session!.dispatch({
@@ -1503,6 +1507,8 @@ function rearmRawWriteAfterReload() {
 // Reload the Session from host-provided text (init dirty carry / text-changed).
 function reloadFromHost(text: string, format: ConfigFormat, name: string | null) {
   const saved = captureTreeState();
+  const search = $<HTMLInputElement>("search").value;
+  const exact = snap?.filter_exact;
   const before = session;
   hostInitiated = true;
   try {
@@ -1517,6 +1523,12 @@ function reloadFromHost(text: string, format: ConfigFormat, name: string | null)
     hostText = text;
     staleTree = false;
     restoreTreeState(saved);
+    if (search) {
+      // Same document, newer text: the search the user has on screen stays.
+      setSearchText(search);
+      if (exact !== snap?.filter_exact) hostDispatch("ToggleFilterMatch");
+      hostDispatch({ SetFilter: search });
+    }
     rearmRawWriteAfterReload();
   } else {
     // Parse failed: replaceSession left the old session in place. Freeze it —
@@ -1631,6 +1643,9 @@ function navSelect(i: Intent) {
 function openExternalEdit(ext: { initial: string; kind: unknown }) {
   const modal = $("ext-modal");
   const txt = $("ext-text") as HTMLTextAreaElement;
+  // Every render lands here while the edit is pending; refilling an open
+  // pop-up would wipe what the user typed since.
+  if (!modal.classList.contains("hidden")) return;
   txt.value = ext.initial;
   modal.classList.remove("hidden");
   txt.focus();
@@ -2565,22 +2580,25 @@ function openSaveMenuNear(el: HTMLElement) {
 
 // Live search: the always-visible box owns the filter text and dispatches
 // `SetFilter` (debounced) on every keystroke. No `Mode::Filter` is entered.
+let searchTimer = 0;
+// The design's `.search.has-val .clear` reveals the × only when there's text.
+function setSearchText(text: string) {
+  clearTimeout(searchTimer); // a keystroke still waiting belongs to the old text
+  const box = $<HTMLInputElement>("search");
+  if (box.value !== text) box.value = text; // rewriting it mid-composition would break an IME
+  $("searchWrap").classList.toggle("has-val", text !== "");
+}
+
 function bindSearch() {
   const box = $<HTMLInputElement>("search");
-  const wrap = $("searchWrap");
   box.disabled = false;
-  let timer = 0;
-  // The design's `.search.has-val .clear` reveals the × only when there's text.
-  const syncClear = () => wrap.classList.toggle("has-val", box.value !== "");
   const clear = () => {
-    box.value = "";
-    syncClear();
+    setSearchText("");
     send({ SetFilter: "" });
   };
   box.addEventListener("input", () => {
-    syncClear();
-    clearTimeout(timer);
-    timer = window.setTimeout(() => send({ SetFilter: box.value }), 80);
+    setSearchText(box.value);
+    searchTimer = window.setTimeout(() => send({ SetFilter: box.value }), 80);
   });
   // Esc clears the query when there's text; when already empty it drops focus
   // back to the tree.

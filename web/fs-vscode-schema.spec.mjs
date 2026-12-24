@@ -40,6 +40,8 @@ globalThis.window = {
     if (type === "message") messageListeners = messageListeners.filter((l) => l !== listener);
   },
 };
+// A request waits for the one before it, so it is posted a few microtasks later.
+const sent = () => new Promise((r) => setTimeout(r));
 function replyFromHost(data) {
   for (const listener of messageListeners) listener({ data });
 }
@@ -60,6 +62,7 @@ console.log("-- readSiblingFile() VS Code branch --");
 {
   posted.length = 0;
   const promise = readSiblingFile("./schema.json", null);
+  await sent();
   check("posted a read-schema-file request", posted.length === 1 && posted[0].type === "read-schema-file");
   check("request carries the relative path", posted[0]?.relativePath === "./schema.json");
   replyFromHost({ type: "schema-file", text: '{"type":"object"}' });
@@ -69,6 +72,7 @@ console.log("-- readSiblingFile() VS Code branch --");
 {
   posted.length = 0;
   const promise = readSiblingFile("./missing.json", null);
+  await sent();
   replyFromHost({ type: "schema-file-error", message: "ENOENT" });
   let rejected = false;
   let message = "";

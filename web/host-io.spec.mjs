@@ -52,6 +52,7 @@ const {
   doSaveAsCopy,
   doConvertWrite,
   openFromUrl,
+  formatFromName,
   formatFromNameOrType,
   resolveSchemaFetchRequest,
   pickOpenFile,
@@ -445,14 +446,14 @@ console.log("\n-- resolveSchemaFetchRequest() --");
   const io = fakeIo();
   const session = { dispatch: (intent) => ({ dispatched: intent }) };
   globalThis.location = { protocol: "https:", href: "https://confy.example/" };
-  await resolveSchemaFetchRequest(io, session, { Url: "http://json-schema.org/draft-07/schema#" }, null);
+  await resolveSchemaFetchRequest(io, session, { Url: "http://json-schema.org/draft-07/schema#" }, null, () => true);
   check(
     "upgrades http:// schema URL hints to https:// on an https page",
     fetched.length === 1 && fetched[0] === "https://json-schema.org/draft-07/schema#",
     JSON.stringify(fetched),
   );
   check("leaves https:// hints untouched", (await (async () => {
-    await resolveSchemaFetchRequest(io, session, { Url: "https://example.com/s.json" }, null);
+    await resolveSchemaFetchRequest(io, session, { Url: "https://example.com/s.json" }, null, () => true);
     return fetched[1] === "https://example.com/s.json";
   })()));
 
@@ -460,15 +461,27 @@ console.log("\n-- resolveSchemaFetchRequest() --");
   // upgrading breaks the built-in sample, whose `$schema` is derived from
   // `location.href` (local dev server / Tauri's `http://tauri.localhost`).
   globalThis.location = { protocol: "http:", href: "http://localhost:8080/" };
-  await resolveSchemaFetchRequest(io, session, { Url: "http://localhost:8080/schema-sample.json" }, null);
+  await resolveSchemaFetchRequest(io, session, { Url: "http://localhost:8080/schema-sample.json" }, null, () => true);
   check(
     "leaves http:// hints untouched on an http page",
     fetched[2] === "http://localhost:8080/schema-sample.json",
     JSON.stringify(fetched),
   );
+
+  // B29: another document replaced (and freed) the session while the schema
+  // was on its way — touching it throws and used to jam every later fetch.
+  const freed = { dispatch: () => { throw new Error("null pointer passed to rust"); } };
+  const late = await resolveSchemaFetchRequest(io, freed, { Url: "http://localhost:8080/s.json" }, null, () => false);
+  check("a schema for a replaced session is dropped", late === null, String(late));
   delete globalThis.location;
 }
 delete globalThis.fetch;
+
+console.log("\n-- formatFromName() --");
+check(
+  "extensions match in any case",
+  ["SETTINGS.JSON", "a.JsonC", "B.YAML", "c.Yml", "d.TOML"].map(formatFromName).join() === "json,json,yaml,yaml,toml",
+);
 
 delete globalThis.fetch;
 

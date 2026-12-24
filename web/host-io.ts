@@ -68,9 +68,10 @@ export interface HostIo {
 }
 
 export function formatFromName(name: string): ConfigFormat {
-  return name.endsWith(".json") || name.endsWith(".jsonc")
+  const lower = name.toLowerCase();
+  return lower.endsWith(".json") || lower.endsWith(".jsonc")
     ? "json"
-    : name.endsWith(".yaml") || name.endsWith(".yml")
+    : lower.endsWith(".yaml") || lower.endsWith(".yml")
       ? "yaml"
       : "toml";
 }
@@ -93,7 +94,7 @@ export function formatFromNameOrType(
 // output and `.yml` a `Yaml` one, where an `endsWith(".json")` test fell
 // through to `Toml` and picked the wrong target extension.
 function targetTagFor(path: string): string {
-  const fmt = formatFromName(path.toLowerCase());
+  const fmt = formatFromName(path);
   return fmt === "json" ? "Json" : fmt === "yaml" ? "Yaml" : "Toml";
 }
 
@@ -353,13 +354,16 @@ export function upgradeForMixedContent(url: string): string {
  * as `Intent::SchemaLoaded`. Mirrors `openFromUrl`'s try/catch-to-soft-error
  * shape — a failure here never surfaces as `io.err`'s blocking banner, only
  * as `SchemaStatus.load_error` on the next snapshot (spec §1).
+ * Null when `isCurrent` says another document replaced `session` meanwhile:
+ * that session is freed, and the answer belongs to nobody.
  */
 export async function resolveSchemaFetchRequest(
   io: HostIo,
   session: Session,
   request: { Local: string } | { Url: string },
   currentFilePath: string | null,
-): Promise<SessionSnapshot> {
+  isCurrent: () => boolean,
+): Promise<SessionSnapshot | null> {
   const source = "Local" in request
     ? { Local: request.Local }
     : { Url: request.Url };
@@ -385,6 +389,7 @@ export async function resolveSchemaFetchRequest(
   } catch (e) {
     text = { Err: String((e as Error).message ?? e) };
   }
+  if (!isCurrent()) return null;
   return session.dispatch({ SchemaLoaded: { source, text } });
 }
 
