@@ -39,7 +39,7 @@ function check(name, cond, extra = "") {
 
 const result = await esbuild.build({
   // `pickOpenFile` from the same bundle: it records what an opened file held.
-  stdin: { contents: 'export * from "./host-io.ts"; export { pickOpenFile } from "./fs.ts";', resolveDir: here, loader: "ts" },
+  stdin: { contents: 'export * from "./host-io.ts"; export { pickOpenFile, tauriStartupFile, openTauriPath } from "./fs.ts";', resolveDir: here, loader: "ts" },
   bundle: true,
   write: false,
   format: "esm",
@@ -56,6 +56,8 @@ const {
   formatFromNameOrType,
   resolveSchemaFetchRequest,
   pickOpenFile,
+  tauriStartupFile,
+  openTauriPath,
 } =
   await import(modUrl);
 
@@ -245,8 +247,8 @@ console.log("\n-- doConvertWrite() --");
 console.log("\n-- save over a changed file --");
 {
   // One "disk" behind handles from the real open and save paths.
-  let disk = "\uFEFFv = 0\n";
-  const file = () => ({ name: "a.toml", text: async () => disk.replace(/^\uFEFF/, "") });
+  let disk = "v = 0\n";
+  const file = () => new File([disk], "a.toml");
   const handle = { getFile: async () => file(), createWritable: async () => ({ write: async (t) => { disk = t; }, close: async () => {} }) };
   globalThis.window = { showSaveFilePicker: async () => handle, showOpenFilePicker: async () => [handle] };
   const opened = await pickOpenFile();
@@ -270,6 +272,52 @@ console.log("\n-- save over a changed file --");
   text = "v = 4\n";
   await doQuickSave(io);
   check("deleted file: saved without a question", disk === "v = 4\n" && io.calls.asked.length === 2);
+  delete globalThis.window;
+}
+
+// ---- a file that starts with a BOM ----
+console.log("\n-- BOM --");
+{
+  const enc = new TextEncoder();
+  let disk;
+  const save = async (opened) => {
+    const io = fakeIo({ getHandle: () => opened.handle, serialize: () => "v = 2\n" });
+    io.ask = async (m) => (io.calls.asked.push(m), true);
+    await doQuickSave(io);
+    await doQuickSave(io);
+    return io.calls.asked.length;
+  };
+  const dec = (b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
+  const handle = {
+    getFile: async () => new File([disk], "a.toml"),
+    createWritable: async () => ({ write: async (t) => { disk = enc.encode(t); }, close: async () => {} }),
+  };
+  const fs = {
+    readFile: async () => disk,
+    // As the plugin: `TextDecoder` drops a BOM.
+    readTextFile: async () => new TextDecoder().decode(disk),
+    writeTextFile: async (_, t) => { disk = enc.encode(t); },
+  };
+  const tauri = {
+    fs,
+    dialog: { open: async () => "/d/a.toml" },
+    core: { invoke: async () => ({ path: "/d/a.toml", name: "a.toml", text: dec(disk) }) },
+  };
+  for (const [name, win, open] of [
+    ["browser", { showOpenFilePicker: async () => [{ ...handle }], showSaveFilePicker() {} }, pickOpenFile],
+    ["desktop dialog", { __TAURI__: tauri }, pickOpenFile],
+    ["desktop recent file", { __TAURI__: tauri }, () => openTauriPath("/d/a.toml")],
+    ["desktop command line", { __TAURI__: tauri }, tauriStartupFile],
+  ]) {
+    globalThis.window = win;
+    for (const bom of ["\uFEFF", ""]) {
+      disk = enc.encode(`${bom}v = 1\n`);
+      const opened = await open();
+      const asked = await save(opened);
+      check(`${name}, ${bom ? "with" : "without"} BOM: stays so`,
+        opened.text === "v = 1\n" && dec(disk) === `${bom}v = 2\n` && asked === 0, JSON.stringify([opened.text, dec(disk), asked]));
+    }
+  }
   delete globalThis.window;
 }
 

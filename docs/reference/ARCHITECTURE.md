@@ -432,7 +432,7 @@ crates/confy-tauri/       desktop + Android app shell (Tauri v2) over the web UI
                    generates the intent-filter from this automatically — no manual
                    `AndroidManifest.xml` edit.
   capabilities/    default.json — core:default + dialog:default + explicit
-                   `fs:allow-read-text-file`/`fs:allow-write-text-file` + scope, plus
+                   `fs:allow-read-file`/`fs:allow-read-text-file`/`fs:allow-write-text-file` + scope, plus
                    `confy-picker:default` (Android only) for the custom plugin below. The
                    `**` scope covers dot-paths (`~/.config`, `.env.toml`) only because
                    `tauri.conf.json` sets `plugins.fs.requireLiteralLeadingDot: false`; the

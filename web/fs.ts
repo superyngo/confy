@@ -79,12 +79,24 @@ export function extFor(docFormat: string): string {
 // notice that another program changed it since.
 const knownText = new WeakMap<FsHandle, string>();
 
+// Open files that start with a BOM. The document does not hold it; a save to the
+// same file writes it back.
+const hasBom = new WeakSet<FsHandle>();
+const BOM = "\uFEFF";
+
+const withoutBom = (s: string) => (s.startsWith(BOM) ? s.slice(1) : s);
+
 function opened(f: OpenedFile): OpenedFile {
-  knownText.set(f.handle, f.text);
-  return f;
+  if (f.text.startsWith(BOM)) hasBom.add(f.handle);
+  const text = withoutBom(f.text);
+  knownText.set(f.handle, text);
+  return { ...f, text };
 }
 
-const withoutBom = (s: string) => s.replace(/^\uFEFF/, "");
+/** `File.text()` and `readTextFile` leave a BOM out without a word; this keeps it. */
+function decode(bytes: Uint8Array | ArrayBuffer): string {
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+}
 
 /**
  * Does the file hold something other than the text last read or written through
@@ -130,6 +142,7 @@ interface TauriDialogNs {
   save(opts?: { defaultPath?: string }): Promise<string | null>;
 }
 interface TauriFsNs {
+  readFile(path: string): Promise<Uint8Array>;
   readTextFile(path: string): Promise<string>;
   writeTextFile(path: string, contents: string): Promise<void>;
 }
@@ -220,7 +233,7 @@ export async function openTauriPath(path: string): Promise<OpenedFile | null> {
   const fs = tauriGlobal()?.fs;
   if (!fs) return null;
   try {
-    const text = await fs.readTextFile(path);
+    const text = decode(await fs.readFile(path));
     const name = path.split(/[\\/]/).pop() ?? path;
     return opened({ handle: tauriHandle(path, name), name, text, path });
   } catch {
@@ -333,7 +346,7 @@ export async function pickOpenFile(): Promise<OpenedFile | null> {
   if (g?.core && g.fs && isTauriAndroid()) {
     const res = await g.core.invoke<PickWritableResponse>("plugin:confy-picker|pick_writable");
     if (!res.uri) return null;
-    const text = await g.fs.readTextFile(res.uri);
+    const text = decode(await g.fs.readFile(res.uri));
     // `content://` URIs are opaque — the Downloads provider hands out
     // ".../document/31" with no filename at all, silently dropping the
     // extension (and the format guess) if we fall back to path-splitting.
@@ -351,7 +364,7 @@ export async function pickOpenFile(): Promise<OpenedFile | null> {
     const picked = await g.dialog.open({ filters, multiple: false });
     const path = Array.isArray(picked) ? picked[0] : picked;
     if (!path) return null;
-    const text = await g.fs.readTextFile(path);
+    const text = decode(await g.fs.readFile(path));
     const name = path.split(/[\\/]/).pop() ?? path;
     return opened({ handle: tauriHandle(path, name), name, text, path });
   }
@@ -359,7 +372,7 @@ export async function pickOpenFile(): Promise<OpenedFile | null> {
   if (!picker) return null;
   const [handle] = await picker();
   const file = await handle.getFile();
-  const text = await file.text();
+  const text = decode(await file.arrayBuffer());
   return opened({ handle, name: file.name, text });
 }
 
@@ -400,7 +413,7 @@ export async function pickSaveFile(
 /** Write text to an existing handle (in-place save). */
 export async function writeFile(handle: FsHandle, text: string): Promise<void> {
   const w = await handle.createWritable();
-  await w.write(text);
+  await w.write(hasBom.has(handle) ? BOM + text : text);
   await w.close();
   knownText.set(handle, text);
 }
