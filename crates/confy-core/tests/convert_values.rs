@@ -338,6 +338,39 @@ fn a_root_yaml_cannot_hold_is_refused_plainly() {
     }
 }
 
+#[test]
+fn a_key_the_output_would_have_twice_is_refused_by_name() {
+    for (src, from, to, key) in [
+        ("{\"a\": 1, \"a\": 2}\n", Json, Toml, "a"),
+        ("{\"a\": 1, \"a\": 2}\n", Json, Yaml, "a"),
+        ("[{\"o\": {\"b\": 1, \"\\u0062\": 2}}]\n", Json, Yaml, "b"),
+        (
+            "#:schema ./s.json\n\"$schema\" = \"t\"\n",
+            Toml,
+            Json,
+            "$schema",
+        ),
+        (
+            "# yaml-language-server: $schema=./s.json\n$schema: t\n",
+            Yaml,
+            Json,
+            "$schema",
+        ),
+    ] {
+        let e = try_conv(src, from, to).unwrap_err();
+        let want = format!("the converted file would have the key `{key}` twice");
+        assert_eq!(e, want, "{src:?}");
+    }
+    // The same key in two maps, and JSON kept as JSON.
+    check("{\"a\": {\"a\": 1}}\n", Json, Yaml, "a:\n  a: 1\n");
+    check(
+        "{\"a\": 1, \"a\": 2}\n",
+        Json,
+        Json,
+        "{\n  \"a\": 1,\n  \"a\": 2\n}\n",
+    );
+}
+
 // ── dropped comments ───────────────────────────────────────────────────────────
 
 #[test]

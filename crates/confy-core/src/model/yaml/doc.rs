@@ -142,10 +142,17 @@ pub(crate) fn split_value_comment(buffer: &str) -> (String, Option<String>) {
     }
 }
 
-/// Parse a whole file, naming the line in the error.
+/// Parse a whole file and refuse a key defined twice, naming the line in the error.
 fn parse_file(text: &str) -> Result<rowan::GreenNode, String> {
-    crate::model::yaml::parse::parse_file(text)
-        .map_err(|(line, message)| format!("line {line}: {message}"))
+    let green = crate::model::yaml::parse::parse_file(text)
+        .map_err(|(line, message)| format!("line {line}: {message}"))?;
+    match crate::model::yaml::edit::repeated_key(&SyntaxNode::new_root(green.clone())) {
+        Some((key, at)) => {
+            let line = text[..at].matches('\n').count() + 1;
+            Err(format!("line {line}: key collision: {key}"))
+        }
+        None => Ok(green),
+    }
 }
 
 impl YamlDocument {
@@ -322,6 +329,31 @@ mod tests {
     #[test]
     fn from_str_rejects_multi_doc() {
         assert!(YamlDocument::from_str("---\na: 1\n---\nb: 2\n").is_err());
+    }
+
+    #[test]
+    fn a_key_defined_twice_is_refused_with_its_line() {
+        for (src, line) in [
+            ("a: 1\na: 2\n", 2),
+            ("z: 0\r\na: 1\r\n'a': 2\r\n", 3),
+            ("m:\n  a: 1\n  \"\\x61\": 2\n", 3),
+            ("z: 0\nm: {a: 1, a: 2}\n", 2),
+            ("l:\n  - a: 1\n    # note\n    a: 2\n", 4),
+        ] {
+            let want = format!("line {line}: key collision: a");
+            let e = YamlDocument::from_str(src).err().expect(src).to_string();
+            assert!(e.ends_with(&want), "{src:?}: {e}");
+            let mut doc = yaml_from_str(".yaml", "k: 1\n");
+            let e = doc.replace_from_str(src).unwrap_err().to_string();
+            assert!(e.ends_with(&want), "{src:?}: {e}");
+            assert_eq!(doc.serialize(), "k: 1\n");
+        }
+        for src in [
+            "a: 1\nm:\n  a: 2\nl:\n  - a: 3\n  - a: 4\n",
+            "m:\n  <<: *x\n  <<: *y\n",
+        ] {
+            assert!(YamlDocument::from_str(src).is_ok(), "{src:?}");
+        }
     }
 
     #[test]

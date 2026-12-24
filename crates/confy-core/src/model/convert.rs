@@ -84,7 +84,7 @@ pub struct ConvertResult {
 
 /// Convert `doc` to `target`, applying the spec's loss & legality policy.
 /// `Err(ConvertAbort)` (no output) when the source holds a construct the target
-/// cannot represent (`null` → TOML, YAML opaque nodes) or the rendered output
+/// cannot represent (`null` → TOML, YAML opaque nodes, a key twice) or the rendered output
 /// fails to re-parse. The source document is untouched.
 pub fn convert(doc: &AnyDocument, target: DocFormat) -> Result<ConvertResult, ConvertAbort> {
     let hint = hints::detect_hint(&doc.serialize(), doc.format());
@@ -95,6 +95,10 @@ pub fn convert(doc: &AnyDocument, target: DocFormat) -> Result<ConvertResult, Co
     analyze(&value, target, &mut warnings)?;
     if let Some(src) = &hint {
         inject_hint(&mut value, target, hint_raw(src), &mut warnings);
+    }
+
+    if target != doc.format() {
+        refuse_repeated_key(&value)?;
     }
 
     let text = match target {
@@ -849,6 +853,27 @@ fn has_comment(value: &Value) -> bool {
         }),
         _ => false,
     }
+}
+
+/// JSON may have a key twice, and a schema line becomes a `$schema` key that may
+/// be there already. No output may hold both.
+fn refuse_repeated_key(value: &Value) -> Result<(), ConvertAbort> {
+    let (Value::Map(items) | Value::Seq(items)) = value else {
+        return Ok(());
+    };
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        let Item::Node { key, value, .. } = item else {
+            continue;
+        };
+        if let Some(k) = key.as_ref().filter(|k| !seen.insert(k.as_str())) {
+            return Err(ConvertAbort(format!(
+                "the converted file would have the key `{k}` twice"
+            )));
+        }
+        refuse_repeated_key(value)?;
+    }
+    Ok(())
 }
 
 // ── reparse safety net ───────────────────────────────────────────────────────

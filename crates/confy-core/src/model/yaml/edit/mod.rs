@@ -22,8 +22,8 @@ pub use mutations::serialize_fragment;
 
 use crate::model::document::{MutateError, Mutation};
 use crate::model::node::Seg;
-use crate::model::yaml::project::walk;
-use crate::model::yaml::syntax::SyntaxNode;
+use crate::model::yaml::project::{entry_key_name, walk};
+use crate::model::yaml::syntax::{SyntaxKind, SyntaxNode};
 use block::{delete_many, insert, replace};
 use convert::convert_kind;
 use mutations::{
@@ -38,8 +38,7 @@ use resolve::is_opaque;
 pub(crate) use resolve::extent_end_offset as trailing_blank_anchor;
 
 /// Backstop after a splice: re-parse and reject duplicate mapping keys
-/// (Collision) or structural breakage (Illegal). Mirrors json/edit.rs's DOM
-/// check using YAML re-parse + walk-based duplicate-key detection.
+/// (Collision) or structural breakage (Illegal).
 ///
 /// Returns the re-parsed **immutable** tree and its serialization. The mutation
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
@@ -48,26 +47,25 @@ pub(crate) use resolve::extent_end_offset as trailing_blank_anchor;
 pub(crate) fn validate_semantics(text: String) -> Result<(SyntaxNode, String), MutateError> {
     let green = crate::model::yaml::parse::parse(&text).map_err(MutateError::Illegal)?;
     let reparsed = SyntaxNode::new_root(green);
-    // Re-walk and check for duplicate keys at every mapping level.
-    let (node_tree, _idx) = walk(&reparsed, "");
-    check_duplicate_keys(&node_tree.root.children)?;
-    Ok((reparsed, text))
+    match repeated_key(&reparsed) {
+        Some((key, _)) => Err(MutateError::Collision(key)),
+        None => Ok((reparsed, text)),
+    }
 }
 
-/// Recursively check for duplicate key names among siblings at each level.
-pub(crate) fn check_duplicate_keys(nodes: &[crate::model::node::Node]) -> Result<(), MutateError> {
-    let mut seen = std::collections::HashSet::new();
-    for node in nodes {
-        if let crate::model::node::NodeKind::Comment(_) = &node.kind {
-            // Comments use Index paths — not keyed, no collision.
-        } else if let Some(Seg::Key(k)) = node.path.last() {
-            if !seen.insert(k.clone()) {
-                return Err(MutateError::Collision(k.clone()));
-            }
-        }
-        check_duplicate_keys(&node.children)?;
-    }
-    Ok(())
+/// The first key a mapping has twice, with the byte offset of the second one.
+/// A merge key (`<<:`) may repeat.
+pub(crate) fn repeated_key(root: &SyntaxNode) -> Option<(String, usize)> {
+    root.descendants().find_map(|map| {
+        let mut seen = std::collections::HashSet::new();
+        map.children()
+            .filter(|c| matches!(c.kind(), SyntaxKind::MAP_ENTRY | SyntaxKind::FLOW_ENTRY))
+            .find_map(|entry| {
+                let key = entry_key_name(&entry);
+                let at = entry.text_range().start().into();
+                (!seen.insert(key.clone())).then_some((key, at))
+            })
+    })
 }
 
 /// Extract the primary path(s) from a mutation for the opaque pre-check.

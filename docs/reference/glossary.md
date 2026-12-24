@@ -245,8 +245,8 @@ _Avoid_: unsupported node.
 The slice of YAML 1.2 that confy edits as first-class nodes: a single document (optional leading
 `---`), block + single-line flow maps/sequences, 5 scalar styles (plain, single-quoted,
 double-quoted, literal `|`, folded `>` with chomping), and `#` comments. Anything outside it becomes
-an **opaque node**; multi-document files, content on the `---` line itself, and text that is not YAML
-are rejected at load.
+an **opaque node**; multi-document files, content on the `---` line itself, a key defined twice in one
+map (`1` and `"1"` count as the same; `<<` may repeat), and text that is not YAML are rejected at load.
 _Avoid_: —
 
 **Core schema typing**:
@@ -277,7 +277,8 @@ re-rendered in the target's **default style** — so it is deliberately **lossy 
 **Schema hint**, which is recognized and re-authored in the target's own convention rather than
 carried across verbatim (see Schema hint, § Schema). A conversion **aborts** (writes nothing) when
 the source holds something the target cannot represent: a `null` or a list root into TOML, an empty
-list or bare value root into YAML, or a YAML **opaque node** into any target. Every other value
+list or bare value root into YAML, a YAML **opaque node** into any target, or a key that the output
+would have twice (JSON may repeat one). Every other value
 converts exactly or is on the warning list. The **source file is never modified**.
 _Avoid_: confusing this with **Kind switch** (`K`), which converts one node's *notation in place*
 within the same format.

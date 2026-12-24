@@ -107,7 +107,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
       mod.rs       re-exports for the YAML-subset backend
       syntax.rs    SyntaxKind enum + rowan Language impl (hand-rolled YAML token/node kinds)
       parse.rs     lossless lexer + recursive-descent parser → rowan GreenTree (subset; multi-doc reject)
-      doc.rs       YamlDocument: from_str/serialize/apply (atomic commit + validate_semantics)
+      doc.rs       YamlDocument: from_str (refuses a key defined twice)/serialize/apply (atomic commit +
+                   validate_semantics)
       project.rs   GreenTree → NodeTree projection (# comments real nodes; opaque read-only nodes; golden tests)
       edit/        rowan splice helpers, split by construct (Task 15, 2026-08-11 audit
                     remediation) — mod.rs (indent engine/resolver/opaque-guard re-exports +
