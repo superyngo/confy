@@ -40,7 +40,12 @@ async function bundleSource(contents) {
   return import(modUrl);
 }
 
-const { panelHTML } = await bundleSource(`export { panelHTML } from "./panel.ts";`);
+const { panelHTML, setLang } = await bundleSource(`
+  export { panelHTML } from "./panel.ts";
+  export { setLang } from "./i18n.ts";
+`);
+// The checks read English text; the first language is the system's.
+setLang("en");
 
 function baseRow(overrides = {}) {
   return {

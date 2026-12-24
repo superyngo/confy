@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- test(web): the panel tests set English first, so they also pass on a computer set to Chinese
 - fix(toml): a comment put into a table stays that table's. Before `[a.t]` it became the section above's, at the end of `a` the last sub-table's, and right above `# about b` it joined that comment. A comment right above a header now also stays with it: a key or table added there, or a key added at the end of `a`, no longer lands between `# about s` and `[a.s]`, and a table can go above such a comment at the top level, which was refused
 - fix(toml): a table put into a table written as `d.x = 1` plus `[d.e]` gets its name once. It became `[d.d.n]`, also when `[d.f]` was only moved above `[d.e]`; inside `[a]` it left `a` altogether, and its own sub-tables stayed behind under `[d.n]`
 - docs: close `B73` as `D97`; widen `B74` to comments that land in another table; record a table that gets its parent's name twice (B76), an invalid file that opens (B77) and web tests that need an English system (B78)
