@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- docs: close `B80` and `B75` as `D104` and `D105`; record a JSON delete that hits the wrong row (B81), slow moves of very large tables (B82), JSON keys that are equal but written differently (B83) and a commented-out row that joins the comment above it (B84)
 - perf(toml): commenting out a table with very many sub-tables is quick. 1,600 of them took about 100 seconds and now take 0.02; the result is the same
 - fix(yaml): a YAML file that defines a key twice no longer opens, and the error gives the line. It opened as if valid, and deleting the second `a` removed the first. `1` and `"1"` in one map count as the same key. A conversion whose output would have a key twice is refused and names the key: JSON with a repeated key was written as invalid YAML, or refused for TOML with an "internal" error, and a file with both a schema line and a `$schema` key became JSON with two
 - docs: close `B79`, `B72` and `B77` as `D101`–`D103`; record that a YAML file with a repeated key opens as if valid (B80)
