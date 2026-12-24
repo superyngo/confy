@@ -42,11 +42,11 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-2 rows open: `B90` and `B91`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+3 rows open: `B90`, `B91` and `B92`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
-Order set on 2026-12-24: the P2 rows (`B21`, `B25`, `B31`, `B43`, `B60`; done), then all P3 rows as one batch (done), then a release. What turns up
+Order set on 2026-12-24: the P2 rows (`B21`, `B25`, `B31`, `B43`, `B60`; done), then all P3 rows as one batch (done), then a release (v1.4.0, 2026-12-25). What turns up
 on the way is only recorded, unless it loses data or keeps a file from being saved.
 
 `B2`, the PRIVACY/STORE move added 2026-11-19, closed 2026-11-20 as Done `D35`. Re-verified against the code on 2026-09-18: of the three rows the 2026-09-17
@@ -59,6 +59,7 @@ below is real.
 |---|---|---|---|---|---|---|---|
 | B90 | 2026-12-24 | 2026-12-24 | P3 | **Switching a TOML one-line table or array to sections or dotted keys with `K` removes the blank line below it** — the values and comments stay | `extend_over_newline` in `cst_edit/convert.rs` takes the whole line end, blank lines included; seen while testing `B87` | XS | The blank line is still there |
 | B91 | 2026-12-24 | 2026-12-24 | P3 | **A TOML element added behind the last one takes over that one's end-of-line comment** — only in an array with several lines inside a one-line table; nothing is lost | Seen once in the random edits of `edit_locality.rs` with another seed: `array_insert`, `cst_edit/move_paste.rs` | S | The comment stays with its element |
+| B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | The owner decides: turn Web Analytics off in Cloudflare, or allow the script in the CSP and name it in the privacy policy |
 
 ---
 
@@ -72,9 +73,6 @@ confident it will.
 |---|---|---|---|
 | The MSIX manifest's one-`<Application>` shape with the alias declared on the `uap3:Extension` itself (landed 2026-09-18). Still missing: The **Store's own package-acceptance validation**. `makeappx pack` and the installed alias were verified on Windows; the headless-app rejection that killed the previous shape came from Partner Center, not from `makeappx`, so only a real submission clears it | `5b4bf5f` | The next `publish-msstore` run, i.e. the next release tag. **Re-checked 2026-11-20:** `Publish to Microsoft Store` succeeded on 2026-09-18 (v1.3.3) and 2026-10-22 (v1.3.4), both after `5b4bf5f`; the row closes once Partner Center shows that submission certified (job success alone is the upload, not the certification) | Revert `5b4bf5f` |
 | Store listing privacy-policy URL updated in Partner Center at next confy release (from `B2`/`D35`). Expected value is unchanged — <https://confy.turkeyang.net/privacy>, served from `web/privacy.html`, which did not move; no store field ever pointed at a GitHub path to `PRIVACY.md`. Still missing: someone confirming in the Partner Center *Store listings* page (and the Play / VS Marketplace dashboards) that the field holds that URL, per [`MSIX_STORE.md`](../reference/MSIX_STORE.md) step 6 | `D35` (repo-docs Wave C, 2026-11-20) | The next confy release's Microsoft Store submission | Set the field to <https://confy.turkeyang.net/privacy> by hand in each dashboard |
-| GitHub Release page showed the commit message instead of the tag's notes: `actions/checkout` before v6.0.2, without a `ref:` input, replaces the annotated tag with its commit. The publish job in `.github/workflows/release.yml` now fetches the tag again before reading it | `fix: show the tag's notes on the GitHub Release page` (2026-12-23) | The next release's page shows the tag's notes without a manual edit | `gh release edit <tag> --notes-file <file>` |
-| The touch version opens offline on the deployed site (`B31`). Checked with `wrangler dev`, which redirects the same way. Still missing: the live site, which has not been updated (see *Awaiting external*) | `09f5840` | <https://confy.turkeyang.net/sw.js> says `confy-shell-v2`, and `/touch.html?ui=touch` opens without a network after one visit | — |
-| The website sends its Content-Security-Policy (`B41`). Still missing: the live site, which has not been updated (see *Awaiting external*) | `ed6d146` | `curl -sI https://confy.turkeyang.net/` shows the header, and the page works | Remove `web/_headers` |
 | Android "Open with" opens a file already opened in this run (`B32`). Checked in a browser with a stand-in for the Tauri bridge. Still missing: the same on an Android device, warm and cold start | `687e281` | Opening the same file twice from a file manager works, and a cold start opens it once | Open the file from the app's own Open menu |
 
 ---
@@ -87,7 +85,6 @@ record, which then froze, and the action would have disappeared with it.
 
 | Item | Blocked on | Ready when |
 |---|---|---|
-| **The website is no longer updated.** Seen on 2026-12-24: it serves about v1.3.4 (2026-10-22), and nothing of 2026-12-23 or later, also not after a push whose three CI jobs passed. No Cloudflare check shows up on the commits. The cause is not known; `wrangler` on this machine is logged out | The owner looking at the build history of the `confy` Worker in the Cloudflare dashboard | A push to `main` changes the site again |
 | **Google Play distribution.** Release signing (`keystore.properties`) and the tag-derived `versionCode` are verified end-to-end on real hardware (2026-08-06), and Save As / share-chooser visibility with them; what is absent is the account, testers, and `publish-play.yml` (opened 2026-09-18) | A Google Play Console account (owner action, paid registration) | `publish-play.yml` + a `publish-gate-play` job, per [`../reference/RELEASES.md`](../reference/RELEASES.md)'s Play row, which stays the description of the channel |
 
 ---

@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-25
+
+- docs: record what v1.4.0 confirmed: the release page shows the tag's notes, the website is updated again, sends its CSP, and its touch version opens offline. Open `B92`, the CSP blocks Cloudflare's visitor statistics
+
 ## [v1.4.0] - 2026-12-25
 
 ### 2026-12-25
