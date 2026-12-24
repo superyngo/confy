@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- docs: close the last ten P3 rows as `D115`–`D124` (and `D125`); record `B90` and `B91`
 - refactor(tui): what a key does in each mode is a function of its own, tested without a terminal. Nothing changes in use
 - perf(toml): moving or pasting a TOML table with thousands of sections takes a tenth of the time: 0.1 s instead of 1.1 s for 3,200 of them
 - fix(toml): pasting text that has keys and then a `[table]` into another table hung or crashed confy. It is refused with a reason now; the two can go in one after the other
