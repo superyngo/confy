@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- docs: close `B79`, `B72` and `B77` as `D101`–`D103`; record that a YAML file with a repeated key opens as if valid (B80)
 - fix(toml): a TOML file that defines a key twice no longer opens, and the error gives the place, as for other invalid files. A repeated key or `[a]`, `[[g]]` below `[g.s]`, or `[a.b]` below `a = { … }` opened as if valid, and converting it could write a JSON key twice. Such a file has to be repaired in a text editor first
 - fix(core): rows cut and pasted back where they were leave the file as it is. The comment above such a row joined the next row's comment, in TOML, YAML and JSON, and blank lines could go; with all rows of a `[[g]]` group or of `a.x = 1` the paste was refused
 - docs: close `B76`, `B74` and `B78` as `D98`–`D100`; record that moving a table away can mix its comment with the next one's (B79)
