@@ -999,9 +999,12 @@ working, and `sw.js` never interferes with local wasm rebuilds.
 `sw.js` is **network-first with cache fallback** for every same-origin GET: a fresh
 deploy is always picked up immediately (matching the push-to-`main` → CF flow, no
 version-stamped cache busting needed), each successful response is copied into the
-`confy-shell-v1` cache, and the cache is served only when the network fails. The app
-shell (both HTML entries, both CSS/JS bundles, `pkg/confy_ffi.js` + the wasm, the
-manifest) is precached on install, so the app works offline after the very first visit.
+`confy-shell-v2` cache, and the cache is served only when the network fails. The app
+shell (both HTML entries, the boot scripts, both CSS/JS bundles, `pkg/confy_ffi.js` + the wasm,
+the manifest, the icons) is precached on install, so the app works offline after the very first
+visit; `sw.spec.mjs` fails when a page loads a file that is not in that list. Cloudflare redirects
+`/touch.html` to `/touch`, and a browser refuses a redirected response for a page load, so the
+cache gets a plain copy, and `/touch` offline falls back to `touch.html`.
 Navigation requests match the cache with `ignoreSearch` (the entry-router query strings
 `?ui=` / `?url=` are volatile). `web/assemble-dist.mjs` (run by `build.mjs`) copies
 `manifest.webmanifest`, `sw.js`, and `icons/` into `dist`; installed-app launches hit
