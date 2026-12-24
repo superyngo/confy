@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(core): a commented-out row that touches another comment can be uncommented. The whole comment had to read as rows, so one line of prose kept them all; now the last rows in it come back and the rest stays a comment. In TOML, the blank line below a commented-out section comes back too
 - fix(yaml): a deeply indented comment stays a comment when the row above it goes or a new one comes. Right under a `|` or `>` text it became part of that text; now it is indented like the rows
 - fix(web): a file that starts with a byte order mark (BOM) keeps it when the desktop app or the website saves it. Passed on the command line, such a TOML or JSON file did not open at all in the desktop app
 - feat(web): the website sends a Content-Security-Policy, the one the desktop app has: only its own scripts run, and no other page can show it in a frame

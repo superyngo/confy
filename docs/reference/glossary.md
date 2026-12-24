@@ -357,7 +357,10 @@ The toggle that turns a live Node into a **Comment** (and back). Canonical name 
 selection (adjacent rows merge into one comment block; un-remarking a selected block
 expands the selection onto every restored row — see `ROW_STATE_MODEL.md` §1c); otherwise
 it targets the cursor row. The lines it comments are the Node's **Block** minus that Block's
-trailing blank run — hence the own-line requirement: inside a single-line collection a Block
+trailing blank run. Uncommenting works on the whole Comment when all of it reads as rows;
+otherwise the last lines of it that do become rows, and the rest stays a Comment, so a row
+comes back from under a note that touches it. A note that itself reads as a row (`# note: hi` in
+YAML) cannot be told from one, and comes along. Hence also the own-line requirement: inside a single-line collection a Block
 is a token range sharing its line with siblings, and a comment leader would swallow them.
 Its user-facing label is **"Toggle comment"** on every host (menus, help text); *Remark* is
 the term of art the code and these docs use. Both are correct in their own register — do

@@ -1388,7 +1388,22 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<String, MutateEr
         {
             let arr = first.parent().expect("checked by the guard");
             let (start, end, recovered) = array_comment_block(&arr, &first);
-            array_rewrite_span(tree, &arr, start, end, recovered.trim_end())
+            let whole = array_rewrite_span(tree, &arr, start, end, recovered.trim_end());
+            if !matches!(whole, Err(MutateError::Fragment(_))) {
+                return whole;
+            }
+            let reads = |text: &str| {
+                let parse = crate::model::toml_parse::parse(&format!("a = [\n{text}\n]\n"));
+                let root = parse.clone().into_syntax();
+                let arr = root.descendants().find(|n| n.kind() == SyntaxKind::ARRAY);
+                parse.errors.is_empty()
+                    && arr.is_some_and(|a| a.children().any(|c| c.kind() == SyntaxKind::VALUE))
+            };
+            let old = &tree.to_string()[start..end];
+            match last_rows_live(old, &recovered, |l| !l.starts_with('#'), reads) {
+                Some(new) => array_rewrite_span(tree, &arr, start, end, new.trim_end()),
+                None => whole,
+            }
         }
         // Uncomment a comment block: strip `#` and reparse the lines as live TOML.
         Target::Comment(first) => {
@@ -1396,17 +1411,24 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<String, MutateEr
             let (start, end) = comment_block_range(&parent, &first);
             let els: Vec<_> = parent.children_with_tokens().collect();
             let stripped: String = els[start..end].iter().map(uncommented).collect();
-            let parse = crate::model::toml_parse::parse(&stripped);
-            if let Some(e) = parse.errors.first() {
-                return Err(MutateError::Fragment(e.to_string()));
-            }
             let full = tree.to_string();
             let from = usize::from(els[start].text_range().start());
             let to = els
                 .get(end)
                 .map_or(full.len(), |e| e.text_range().start().into());
-            let live = stripped.trim_end_matches(['\r', '\n']);
-            Ok(format!("{}{live}{}", &full[..from], &full[to..]))
+            let parse = crate::model::toml_parse::parse(&stripped);
+            let stripped = match parse.errors.first() {
+                None => stripped,
+                Some(e) => {
+                    let starts =
+                        |l: &str| l.starts_with('[') || !l.starts_with('#') && l.contains('=');
+                    let reads =
+                        |text: &str| crate::model::toml_parse::parse(text).errors.is_empty();
+                    last_rows_live(&full[from..to], &stripped, starts, reads)
+                        .ok_or_else(|| MutateError::Fragment(e.to_string()))?
+                }
+            };
+            Ok(format!("{}{stripped}{}", &full[..from], &full[to..]))
         }
         // Comment out a whole `[table]` / `[[aot]]` entry, line by line.
         Target::Header(_) | Target::AotEntry(_) => {
@@ -1414,6 +1436,27 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<String, MutateEr
         }
         _ => Err(MutateError::Unsupported),
     }
+}
+
+/// `old`, the lines of a comment, with the last of them that read as rows taken
+/// from `live`, the same lines without their `#`.
+fn last_rows_live(
+    old: &str,
+    live: &str,
+    starts: impl Fn(&str) -> bool,
+    reads: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let live: Vec<&str> = live.split('\n').collect();
+    let (start, end) = crate::model::uncomment::last_rows(&live, starts, reads)?;
+    let lines = old.split('\n').enumerate();
+    let new = lines.map(|(i, l)| {
+        if (start..end).contains(&i) {
+            live[i]
+        } else {
+            l
+        }
+    });
+    Some(new.collect::<Vec<_>>().join("\n"))
 }
 
 /// Comment out each of a table's member spans, each in its own place. The text

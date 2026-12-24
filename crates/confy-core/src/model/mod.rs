@@ -13,6 +13,7 @@ pub mod node;
 pub(crate) mod slot;
 pub mod text_range;
 pub(crate) mod toml_parse;
+pub(crate) mod uncomment;
 pub mod value;
 pub mod yaml;
 

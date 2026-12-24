@@ -163,9 +163,26 @@ pub(crate) fn remark(tree: &SyntaxNode, idx: &YamlIndex, path: &[Seg]) -> Result
             let dedented = reindent(&recovered, fragment_indent(&recovered), 0);
             let recovered_nl = ensure_newline(&dedented);
             if !parses_as_live_entries(&recovered_nl) {
-                return Err(MutateError::Fragment(
-                    "comment does not parse as a map entry or sequence element".into(),
-                ));
+                let lines: Vec<&str> = recovered.lines().collect();
+                let dedent = |text: &str| ensure_newline(&reindent(text, fragment_indent(text), 0));
+                let starts =
+                    |l: &str| !l.starts_with('#') && (l.contains(':') || l.starts_with('-'));
+                let reads = |text: &str| parses_as_live_entries(&dedent(text));
+                let Some((from, to)) = crate::model::uncomment::last_rows(&lines, starts, reads)
+                else {
+                    return Err(MutateError::Fragment(
+                        "comment does not parse as a map entry or sequence element".into(),
+                    ));
+                };
+                // Only those lines change; the others stay as they are.
+                let (start, end, _) = comment_block_bounds(&first_tok);
+                let full = tree.to_string();
+                let old: Vec<&str> = full[start..end].split_inclusive('\n').collect();
+                let offset = |n: usize| start + old[..n].iter().map(|l| l.len()).sum::<usize>();
+                let column = old[from].len() - old[from].trim_start().len();
+                let live = reindent(&dedent(&lines[from..to].join("\n")), 0, column);
+                return splice(tree, offset(from), offset(to), &live, MutateError::Illegal)
+                    .map(|_| ());
             }
 
             splice_comment_block(tree, &first_tok, &dedented)

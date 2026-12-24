@@ -152,14 +152,31 @@ pub(super) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             // so `rebuild_*` keeps it last, after the comma.
             let is_object = container.kind() == SyntaxKind::OBJECT;
             let not_a_member = || MutateError::Fragment("comment is not a valid member".into());
-            let frags = member_fragments(&member_text, is_object).ok_or_else(not_a_member)?;
-            let first = frags.first().ok_or_else(not_a_member)?;
+            let rows = |text: &str| member_fragments(text, is_object).filter(|f| !f.is_empty());
+            let new = match rows(&member_text) {
+                Some(frags) => frags,
+                None => {
+                    let lines: Vec<&str> = member_text.lines().collect();
+                    let starts =
+                        |l: &str| !l.starts_with("//") && (!is_object || l.starts_with('"'));
+                    let reads = |text: &str| rows(text).is_some();
+                    let (from, to) = crate::model::uncomment::last_rows(&lines, starts, reads)
+                        .ok_or_else(not_a_member)?;
+                    // The lines around them stay comments.
+                    let old: Vec<&str> = block_text.lines().collect();
+                    let mut new = rows(&lines[from..to].join("\n")).ok_or_else(not_a_member)?;
+                    if from > 0 {
+                        new.insert(0, old[..from].join("\n"));
+                    }
+                    if to < old.len() {
+                        new.push(old[to..].join("\n"));
+                    }
+                    new
+                }
+            };
 
             let mut new_items = items.clone();
-            new_items[comment_pos] = first.clone();
-            for (k, frag) in frags.iter().skip(1).enumerate() {
-                new_items.insert(comment_pos + 1 + k, frag.clone());
-            }
+            new_items.splice(comment_pos..=comment_pos, new);
 
             let new_text = rebuild_multiline(&container, &new_items);
             let new_container = parse_container_text(&new_text, is_object)?;
