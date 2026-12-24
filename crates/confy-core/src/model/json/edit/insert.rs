@@ -12,15 +12,16 @@ pub(super) fn insert(
     suggested_key: Option<&str>,
 ) -> Result<(), MutateError> {
     let row = (fragment.to_string(), suggested_key.map(str::to_string));
-    insert_all(tree, target, &[row], on_collision)
+    insert_all(tree, target, &[row], Some(on_collision))
 }
 
 /// [`insert`] for several `(fragment, suggested key)` rows, in order, as one splice.
+/// `None`: they were in that container before, so no key of theirs is new to it.
 pub(super) fn insert_all(
     tree: &SyntaxNode,
     target: &MutTarget,
     rows: &[(String, Option<String>)],
-    on_collision: OnCollision,
+    on_collision: Option<OnCollision>,
 ) -> Result<(), MutateError> {
     let Some(((first, first_key), rest)) = rows.split_first() else {
         return Ok(());
@@ -56,7 +57,7 @@ pub(super) fn insert_all(
 
         // ── 4. Collision check (objects only) ───────────────────────────────
         if let Some(mut key) = new_key.filter(|_| is_object) {
-            if existing_keys.contains(&key) {
+            if let Some(on_collision) = on_collision.filter(|_| existing_keys.contains(&key)) {
                 match on_collision {
                     OnCollision::Cancel => return Err(MutateError::Collision(key)),
                     OnCollision::Overwrite => {
@@ -164,6 +165,8 @@ pub(super) fn move_nodes(
         .locate(&crate::model::json::project::project(&tree, "").root)
         .ok_or(MutateError::NotFound)?;
 
+    let same_parent = |p: &Vec<Seg>| p[..p.len() - 1] == target.parent[..];
+    let on_collision = (!sources.iter().all(same_parent)).then_some(on_collision);
     insert_all(&tree, &at, &rows, on_collision)?;
     // In one piece: beside another comment, a second insert would find the
     // first one merged into it.

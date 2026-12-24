@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(json): a row with a repeated key can change places in its own object without being asked about the clash, which was there before
 - fix(json): `"a"` and `"\u0061"` count as the same key. A rename, paste, move or text edit could add the second beside the first. Overwrite on paste also works for a key with `\"` in it
 - fix(json): in a JSON file with a repeated key, as `"//"` comments in `package.json`, each row can be edited. Deleting, renaming or commenting out the second `a` changed the first, any edit elsewhere was refused, and the cursor did not get past the second one. An edit that adds a repeated key is still refused, and Overwrite on paste replaces every row of that key
 - docs: close `B80` and `B75` as `D104` and `D105`; record a JSON delete that hits the wrong row (B81), slow moves of very large tables (B82), JSON keys that are equal but written differently (B83) and a commented-out row that joins the comment above it (B84)

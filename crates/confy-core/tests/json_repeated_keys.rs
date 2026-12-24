@@ -116,6 +116,29 @@ fn an_edit_changes_the_row_it_is_for() {
 }
 
 #[test]
+fn a_repeated_key_can_change_places() {
+    for (path, line) in rows() {
+        let to = |index| Mutation::Move {
+            sources: vec![path.clone()],
+            target: Target {
+                parent: vec![],
+                index,
+            },
+            on_collision: OnCollision::Cancel,
+        };
+        let rest = SRC.replace(line, "");
+        assert_eq!(
+            apply(SRC, to(0)),
+            Ok(rest.replacen("{\n", &format!("{{\n{line}"), 1))
+        );
+        assert_eq!(
+            apply(SRC, to(4)),
+            Ok(rest.replace("  \"o\"", &format!("{line}  \"o\"")))
+        );
+    }
+}
+
+#[test]
 fn rows_below_a_repeated_key_can_be_edited() {
     let src = "{\n  \"p\": {\"x\": 1},\n  \"p\": {\"x\": 2, \"y\": [5]}\n}\n";
     let second = |rest: Vec<Seg>| [vec![Seg::Index(1)], rest].concat();
