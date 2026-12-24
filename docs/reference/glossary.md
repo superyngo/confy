@@ -275,7 +275,9 @@ Producing a new file in a *different* `DocFormat` from a loaded document (key `C
 `confy convert <in> <out>`). The document is lowered to a format-neutral **`Value`** tree, then
 re-rendered in the target's **default style** — so it is deliberately **lossy on notation/style**
 (radix, string style, inline-vs-block, dotted keys, array-of-tables are normalized, with an
-**up-front warning list**), but **comments carry across** with the target marker — except a
+**up-front warning list**), but **comments carry across** with the target marker, on a line of their
+own above the entry when the target has no place where they were (inside `{}`, or in a TOML inline
+table) — except a
 **Schema hint**, which is recognized and re-authored in the target's own convention rather than
 carried across verbatim (see Schema hint, § Schema). A conversion **aborts** (writes nothing) when
 the source holds something the target cannot represent: a `null` or a list root into TOML, an empty

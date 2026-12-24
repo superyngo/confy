@@ -12,6 +12,9 @@
 //! [`tree_to_value_lenient`] is the same walk with the opaque node **skipped**
 //! instead of aborting — schema validation's entry point (see its docs).
 //!
+//! Every comment is written. One whose place the target lacks (inside `{}`, or
+//! in a TOML inline table) goes on a line of its own above the entry.
+//!
 //! The renderers emit each target's **default style only** (the documented lossy
 //! contract): TOML scope tables + bare keys, JSON 2-space multiline (`//`
 //! comments only when present ⇒ JSONC), YAML block + plain scalars.
@@ -766,9 +769,6 @@ fn analyze(
     if target == DocFormat::Toml && any_scalar(value, &|v| matches!(v, Value::BigInt(_))) {
         warnings.push(ConvertWarning::BigIntToString);
     }
-    if drops_comment(value, target) {
-        warnings.push(ConvertWarning::CommentDropped);
-    }
     Ok(())
 }
 
@@ -815,37 +815,6 @@ fn any_scalar(value: &Value, test: &impl Fn(&Value) -> bool) -> bool {
     }
 }
 
-/// Whether `target`'s renderer has no place for some comment below `value`,
-/// whose own comments it does write.
-fn drops_comment(value: &Value, target: DocFormat) -> bool {
-    let (Value::Map(items) | Value::Seq(items)) = value else {
-        return false;
-    };
-    items.iter().any(|it| {
-        let Item::Node {
-            value: child,
-            trailing,
-            ..
-        } = it
-        else {
-            return false;
-        };
-        match (target, child) {
-            (DocFormat::Json, _) => false,
-            // An entry with a block body: its header line takes no comment.
-            (DocFormat::Yaml, Value::Map(inner) | Value::Seq(inner)) if has_node(inner) => {
-                trailing.is_some() || drops_comment(child, target)
-            }
-            // A list here is a `[[group]]`, whose entries are all sections.
-            (DocFormat::Toml, _) if toml_is_section(child) || matches!(value, Value::Seq(_)) => {
-                trailing.is_some() || drops_comment(child, target)
-            }
-            // Written on one line: only the trailing comment stays.
-            _ => has_comment(child),
-        }
-    })
-}
-
 fn has_comment(value: &Value) -> bool {
     match value {
         Value::Map(items) | Value::Seq(items) => items.iter().any(|it| match it {
@@ -856,6 +825,42 @@ fn has_comment(value: &Value) -> bool {
         }),
         _ => false,
     }
+}
+
+/// The comments inside `value`, in order.
+fn inner_comments<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    if let Value::Map(items) | Value::Seq(items) = value {
+        for it in items {
+            match it {
+                Item::Comment(text) => out.push(text),
+                Item::Node {
+                    value, trailing, ..
+                } => {
+                    inner_comments(value, out);
+                    out.extend(trailing.as_deref());
+                }
+            }
+        }
+    }
+}
+
+/// `text` as `#` lines of its own.
+fn push_comment(pad: &str, text: &str, out: &mut String) {
+    for line in text.split('\n') {
+        out.push_str(pad);
+        out.push_str("# ");
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+/// The end of a line, with the comment beside it.
+fn end_line(trailing: Option<&str>, out: &mut String) {
+    if let Some(t) = trailing {
+        out.push_str("  # ");
+        out.push_str(t);
+    }
+    out.push('\n');
 }
 
 /// JSON may have a key twice, and a schema line becomes a `$schema` key that may
@@ -1030,23 +1035,16 @@ fn render_yaml_map(items: &[Item], indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     for it in items {
         match it {
-            Item::Comment(text) => {
-                for line in text.split('\n') {
-                    out.push_str(&pad);
-                    out.push_str("# ");
-                    out.push_str(line);
-                    out.push('\n');
-                }
-            }
+            Item::Comment(text) => push_comment(&pad, text, out),
             Item::Node {
                 key,
                 value,
                 trailing,
             } => {
-                let key = yaml_key(key.as_deref().unwrap_or(""));
+                push_yaml_empty_comments(&pad, value, out);
                 yaml_entry(
                     &pad,
-                    &format!("{key}:"),
+                    key.as_deref(),
                     value,
                     trailing.as_deref(),
                     indent,
@@ -1057,117 +1055,114 @@ fn render_yaml_map(items: &[Item], indent: usize, out: &mut String) {
     }
 }
 
+/// `{}` and `[]` have no place for a comment: those inside go above the entry.
+fn push_yaml_empty_comments(pad: &str, value: &Value, out: &mut String) {
+    if matches!(value, Value::Map(inner) | Value::Seq(inner) if !has_node(inner)) {
+        let mut inside = Vec::new();
+        inner_comments(value, &mut inside);
+        for text in inside {
+            push_comment(pad, text, out);
+        }
+    }
+}
+
 fn render_yaml_seq(items: &[Item], indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     for it in items {
         match it {
-            Item::Comment(text) => {
-                for line in text.split('\n') {
-                    out.push_str(&pad);
-                    out.push_str("# ");
-                    out.push_str(line);
-                    out.push('\n');
-                }
-            }
+            Item::Comment(text) => push_comment(&pad, text, out),
             Item::Node {
                 value, trailing, ..
-            } => match value {
-                Value::Map(inner) if has_node(inner) => {
+            } => {
+                push_yaml_empty_comments(&pad, value, out);
+                match value {
                     // Compact block: first entry on the dash line.
-                    render_yaml_seq_map(inner, indent, out);
-                }
-                Value::Seq(inner) if has_node(inner) => {
-                    out.push_str(&pad);
-                    out.push_str("-\n");
-                    render_yaml_seq(inner, indent + 1, out);
-                }
-                _ => {
-                    out.push_str(&pad);
-                    out.push_str("- ");
-                    out.push_str(&yaml_scalar_or_empty(value));
-                    if let Some(t) = trailing {
-                        out.push_str("  # ");
-                        out.push_str(t);
+                    Value::Map(inner) if trailing.is_none() && starts_with_plain_entry(inner) => {
+                        render_yaml_seq_map(inner, indent, out);
                     }
-                    out.push('\n');
+                    Value::Map(inner) if has_node(inner) => {
+                        out.push_str(&pad);
+                        out.push('-');
+                        end_line(trailing.as_deref(), out);
+                        render_yaml_map(inner, indent + 1, out);
+                    }
+                    Value::Seq(inner) if has_node(inner) => {
+                        out.push_str(&pad);
+                        out.push('-');
+                        end_line(trailing.as_deref(), out);
+                        render_yaml_seq(inner, indent + 1, out);
+                    }
+                    _ => {
+                        out.push_str(&pad);
+                        out.push_str("- ");
+                        out.push_str(&yaml_scalar_or_empty(value));
+                        end_line(trailing.as_deref(), out);
+                    }
                 }
-            },
+            }
         }
+    }
+}
+
+/// Whether a map starts with an entry, and no comment goes above that one.
+fn starts_with_plain_entry(items: &[Item]) -> bool {
+    match items.first() {
+        Some(Item::Node { value, .. }) => match value {
+            Value::Map(inner) | Value::Seq(inner) => has_node(inner) || !has_comment(value),
+            _ => true,
+        },
+        _ => false,
     }
 }
 
 /// A map as a sequence element: first entry on the `- ` line, rest aligned under it.
 fn render_yaml_seq_map(items: &[Item], indent: usize, out: &mut String) {
-    let pad = "  ".repeat(indent);
-    let cont = "  ".repeat(indent + 1); // aligned past "- "
-    let mut first = true;
-    for it in items {
-        match it {
-            Item::Comment(text) => {
-                for line in text.split('\n') {
-                    out.push_str(&cont);
-                    out.push_str("# ");
-                    out.push_str(line);
-                    out.push('\n');
-                }
-            }
-            Item::Node {
-                key,
-                value,
-                trailing,
-            } => {
-                let key = yaml_key(key.as_deref().unwrap_or(""));
-                let prefix = if first {
-                    format!("{pad}- ")
-                } else {
-                    cont.clone()
-                };
-                first = false;
-                yaml_entry(
-                    &prefix,
-                    &format!("{key}:"),
-                    value,
-                    trailing.as_deref(),
-                    indent + 1,
-                    out,
-                );
-            }
-        }
+    if let Some((
+        Item::Node {
+            key,
+            value,
+            trailing,
+        },
+        rest,
+    )) = items.split_first()
+    {
+        yaml_entry(
+            &format!("{}- ", "  ".repeat(indent)),
+            key.as_deref(),
+            value,
+            trailing.as_deref(),
+            indent + 1,
+            out,
+        );
+        render_yaml_map(rest, indent + 1, out);
     }
 }
 
 /// Emit one `key:`-style entry (`prefix` already holds indent + any `- `).
 fn yaml_entry(
     prefix: &str,
-    label: &str,
+    key: Option<&str>,
     value: &Value,
     trailing: Option<&str>,
     indent: usize,
     out: &mut String,
 ) {
+    out.push_str(prefix);
+    out.push_str(&yaml_key(key.unwrap_or("")));
+    out.push(':');
     match value {
         Value::Map(inner) if has_node(inner) => {
-            out.push_str(prefix);
-            out.push_str(label);
-            out.push('\n');
+            end_line(trailing, out);
             render_yaml_map(inner, indent + 1, out);
         }
         Value::Seq(inner) if has_node(inner) => {
-            out.push_str(prefix);
-            out.push_str(label);
-            out.push('\n');
+            end_line(trailing, out);
             render_yaml_seq(inner, indent + 1, out);
         }
         _ => {
-            out.push_str(prefix);
-            out.push_str(label);
             out.push(' ');
             out.push_str(&yaml_scalar_or_empty(value));
-            if let Some(t) = trailing {
-                out.push_str("  # ");
-                out.push_str(t);
-            }
-            out.push('\n');
+            end_line(trailing, out);
         }
     }
 }
@@ -1320,87 +1315,131 @@ fn render_toml(value: &Value) -> Result<String, ConvertAbort> {
 
 /// Render the body of a table at `prefix`: scalar/inline entries first, then
 /// `[sub]` / `[[aot]]` sections (TOML requires keys before sub-table headers).
+/// The comments right before a section go along with it.
 fn render_toml_table(items: &[Item], prefix: &[String], out: &mut String) {
-    // Phase A: comments + inline (scalar/array/empty) entries.
+    let mut comments: Vec<&str> = Vec::new();
+    let mut sections = Vec::new();
     for it in items {
         match it {
-            Item::Comment(text) => {
-                for (i, line) in text.split('\n').enumerate() {
-                    if i == 0 && out.is_empty() && hints::toml_hint_value(line).is_some() {
-                        out.push('#'); // schema hint: no space after `#` (Taplo convention)
-                    } else {
-                        out.push_str("# ");
-                    }
-                    out.push_str(line);
-                    out.push('\n');
-                }
+            // The schema hint has no space after `#` (Taplo convention).
+            Item::Comment(text) if out.is_empty() && hints::toml_hint_value(text).is_some() => {
+                out.push('#');
+                out.push_str(&text.replace('\n', "\n# "));
+                out.push('\n');
             }
+            Item::Comment(text) => comments.push(text),
             Item::Node {
                 key,
                 value,
                 trailing,
             } => {
+                let key = key.as_deref().unwrap_or("");
+                let above = std::mem::take(&mut comments);
                 if toml_is_section(value) {
+                    sections.push((key, value, trailing.as_deref(), above));
                     continue;
                 }
-                let k = quote_key_seg(key.as_deref().unwrap_or(""));
-                out.push_str(&k);
-                out.push_str(" = ");
-                out.push_str(&toml_inline_value(value));
-                if let Some(t) = trailing {
-                    out.push_str("  # ");
-                    out.push_str(t);
+                for text in above {
+                    push_comment("", text, out);
                 }
-                out.push('\n');
+                push_toml_map_comments("", value, out);
+                out.push_str(&quote_key_seg(key));
+                out.push_str(" = ");
+                push_toml_value(value, "", out);
+                end_line(trailing.as_deref(), out);
             }
         }
     }
-    // Phase B: sections.
-    for it in items {
-        let Item::Node { key, value, .. } = it else {
-            continue;
-        };
-        if !toml_is_section(value) {
-            continue;
-        }
-        let key = key.as_deref().unwrap_or("");
+    for text in comments {
+        push_comment("", text, out);
+    }
+    for (key, value, trailing, above) in sections {
         let mut path = prefix.to_vec();
         path.push(key.to_string());
+        let name = key_path_text(&path);
         match value {
             Value::Map(inner) => {
-                out.push('\n');
-                out.push('[');
-                out.push_str(&key_path_text(&path));
-                out.push_str("]\n");
+                push_toml_header(&above, &format!("[{name}]"), trailing, out);
                 render_toml_table(inner, &path, out);
             }
             Value::Seq(inner) => {
+                // The group has no line of its own.
+                let mut above = above;
+                above.extend(trailing);
                 for el in inner {
                     match el {
-                        Item::Comment(text) => {
-                            for line in text.split('\n') {
-                                out.push_str("# ");
-                                out.push_str(line);
-                                out.push('\n');
-                            }
-                        }
+                        Item::Comment(text) => above.push(text),
                         Item::Node {
                             value: Value::Map(body),
+                            trailing,
                             ..
                         } => {
-                            out.push('\n');
-                            out.push_str("[[");
-                            out.push_str(&key_path_text(&path));
-                            out.push_str("]]\n");
+                            let header = format!("[[{name}]]");
+                            push_toml_header(&above, &header, trailing.as_deref(), out);
+                            above.clear();
                             render_toml_table(body, &path, out);
                         }
                         _ => {}
                     }
                 }
+                for text in above {
+                    push_comment("", text, out);
+                }
             }
             _ => {}
         }
     }
+}
+
+fn push_toml_header(above: &[&str], header: &str, trailing: Option<&str>, out: &mut String) {
+    if !out.is_empty() || above.is_empty() {
+        out.push('\n');
+    }
+    for text in above {
+        push_comment("", text, out);
+    }
+    out.push_str(header);
+    end_line(trailing, out);
+}
+
+/// `{ … }` stays on one line and has no place for a comment: those inside go
+/// above the entry.
+fn push_toml_map_comments(pad: &str, value: &Value, out: &mut String) {
+    if matches!(value, Value::Map(_)) {
+        let mut inside = Vec::new();
+        inner_comments(value, &mut inside);
+        for text in inside {
+            push_comment(pad, text, out);
+        }
+    }
+}
+
+/// An inline value; a list with comments in it takes a line per element.
+fn push_toml_value(value: &Value, pad: &str, out: &mut String) {
+    let Value::Seq(items) = value else {
+        return out.push_str(&toml_inline_value(value));
+    };
+    if !has_comment(value) {
+        return out.push_str(&toml_inline_value(value));
+    }
+    let inner = format!("{pad}  ");
+    out.push_str("[\n");
+    for it in items {
+        match it {
+            Item::Comment(text) => push_comment(&inner, text, out),
+            Item::Node {
+                value, trailing, ..
+            } => {
+                push_toml_map_comments(&inner, value, out);
+                out.push_str(&inner);
+                push_toml_value(value, &inner, out);
+                out.push(',');
+                end_line(trailing.as_deref(), out);
+            }
+        }
+    }
+    out.push_str(pad);
+    out.push(']');
 }
 
 /// A value rendered as a `[table]` / `[[aot]]` section rather than inline:

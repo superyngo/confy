@@ -371,43 +371,71 @@ fn a_key_the_output_would_have_twice_is_refused_by_name() {
     );
 }
 
-// ── dropped comments ───────────────────────────────────────────────────────────
+// ── comments ───────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_dropped_comment_is_warned_about() {
+fn a_comment_is_dropped_only_with_a_warning() {
     let dropped = |src: &str, from, to| {
         let r = conv(src, from, to);
         r.warnings.contains(&ConvertWarning::CommentDropped)
     };
-    // Dropped: inside an inline list, beside a header, in an entry-less container.
-    assert!(dropped("a:\n  - 1 # one\n", Yaml, Toml));
-    assert!(dropped("a:\n  # one\n  - 1\n", Yaml, Toml));
-    assert!(dropped("{\"m\": {\"x\": 1} // m\n}\n", Json, Toml));
-    assert!(dropped("{\"m\": {\"x\": 1} // m\n}\n", Json, Yaml));
-    assert!(dropped("{\"l\": [1] // l\n}\n", Json, Yaml));
-    assert!(dropped("{\"m\": {\n // m\n}}\n", Json, Yaml));
-    assert!(dropped("{\"m\": {\n // m\n}}\n", Json, Toml));
-    assert!(dropped("[[1] // l\n]\n", Json, Yaml));
     assert!(dropped("// c\n1\n", Json, Json));
     assert!(dropped("a: |\n   x\n  # c\n", Yaml, Json));
-    // Kept.
-    assert!(!dropped(
-        "# c\na: 1 # a\nl:\n  # x\n  - 1 # y\n",
+    assert!(!dropped("{\"m\": {\n // m\n}}\n", Json, Yaml));
+}
+
+#[test]
+fn comments_in_toml() {
+    // In a list and beside it; a list without comments stays on one line.
+    check(
+        "l: # l\n  # one\n  - 1 # a\n  - # in\n    - 2 # b\n  - [3, 4]\n  # end\n",
         Yaml,
-        Json
-    ));
-    assert!(!dropped(
-        "# c\na = 1 # a\nl = [1] # l\n[t]\n# t\nx = 1\n",
         Toml,
-        Toml
-    ));
-    assert!(!dropped(
-        "{ // c\n\"a\": 1, // a\n\"l\": [1 // y\n]}\n",
+        "l = [\n  # one\n  1,  # a\n  [\n    2,  # b\n  ],  # in\n  [3, 4],\n  # end\n]  # l\n",
+    );
+    // An inline table and an empty one have no place inside.
+    check(
+        "{\"e\": {\n // none\n}, \"f\": [\n // none\n], \"l\": [1, {\"x\": [2 // x\n]}]}\n",
         Json,
-        Yaml
-    ));
-    assert!(!dropped("// only\n{}\n", Json, Yaml));
-    assert!(!dropped("{\"m\": {\n // m\n}}\n", Json, Json));
+        Toml,
+        "# none\ne = {}\nf = [\n  # none\n]\nl = [\n  1,\n  # x\n  { x = [2] },\n]\n",
+    );
+    // Beside a header, and above the section it is about.
+    check(
+        "{\n// a\n\"a\": {\n// x\n\"x\": 1},\n// k\n\"k\": 1,\n// b\n\"b\": {\"y\": 2} // beside b\n// end\n}\n",
+        Json,
+        Toml,
+        "# k\nk = 1\n# end\n\n# a\n[a]\n# x\nx = 1\n\n# b\n[b]  # beside b\ny = 2\n",
+    );
+    check(
+        "{\"p\": [\n// first\n{\"n\": 1}, // beside\n// second\n{\"n\": 2}\n// end\n] // group\n}\n",
+        Json,
+        Toml,
+        "# group\n# first\n[[p]]  # beside\nn = 1\n\n# second\n[[p]]\nn = 2\n# end\n",
+    );
+    // The schema line stays first.
+    check(
+        "# yaml-language-server: $schema=./s.json\n# t\nt:\n  x: 1\n",
+        Yaml,
+        Toml,
+        "#:schema ./s.json\n\n# t\n[t]\nx = 1\n",
+    );
+}
+
+#[test]
+fn comments_in_yaml() {
+    check(
+        "{\"m\": {\"x\": 1}, // m\n\"l\": [[1], // in\n{\"q\": 1}, // q\n{\n// o\n\"o\": 1}, {\"p\": 1}] // l\n}\n",
+        Json,
+        Yaml,
+        "m:  # m\n  x: 1\nl:  # l\n  -  # in\n    - 1\n  -  # q\n    q: 1\n  -\n    # o\n    o: 1\n  - p: 1\n",
+    );
+    check(
+        "{\"e\": {\n // none\n}, // e\n\"l\": [[\n // none\n], {\"x\": [\n // x\n]}]}\n",
+        Json,
+        Yaml,
+        "# none\ne: {}  # e\nl:\n  # none\n  - []\n  -\n    # x\n    x: []\n",
+    );
 }
 
 #[test]
@@ -451,12 +479,65 @@ fn table() -> impl Strategy<Value = serde_json::Value> {
     proptest::collection::vec(("[-+.0-9xe:#\"' a\n\u{e9}]{0,4}", any), 0..4).prop_map(map)
 }
 
+/// `v` as JSON with numbered comments (`<c0>`, …) above, beside and below its
+/// entries, as the bits of `seed` have it.
+fn commented(v: &serde_json::Value, seed: &mut u64, count: &mut usize) -> String {
+    let mut comment = || {
+        *seed = seed.rotate_left(7).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        if *seed >> 62 != 0 {
+            return String::new();
+        }
+        *count += 1;
+        format!(" // <c{}>", *count - 1)
+    };
+    let (open, close, entries): (_, _, Vec<_>) = match v {
+        serde_json::Value::Object(m) => {
+            let key = |k: &String| format!("{}: ", serde_json::json!(k));
+            ('{', '}', m.iter().map(|(k, v)| (key(k), v)).collect())
+        }
+        serde_json::Value::Array(a) => ('[', ']', a.iter().map(|v| (String::new(), v)).collect()),
+        scalar => return scalar.to_string(),
+    };
+    let mut around: Vec<String> = (0..entries.len() * 2 + 1).map(|_| comment()).collect();
+    let end = around.pop().unwrap();
+    let last = entries.len().saturating_sub(1);
+    let mut out = format!("{open}\n");
+    for (i, (key, v)) in entries.into_iter().enumerate() {
+        let comma = if i < last { "," } else { "" };
+        let value = commented(v, seed, count);
+        out += &format!(
+            "{}\n{key}{value}{comma}{}\n",
+            around[i * 2],
+            around[i * 2 + 1]
+        );
+    }
+    out + &format!("{end}\n{close}")
+}
+
 fn plain(v: &Value) -> serde_json::Value {
     confy_core::schema::value_bridge::value_to_json(v)
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1500))]
+
+    /// Every comment gets through every format, once.
+    #[test]
+    fn a_conversion_keeps_every_comment(v in table(), mut seed in 1u64..) {
+        let mut count = 0;
+        let mut text = commented(&v, &mut seed, &mut count) + "\n";
+        let mut from = Json;
+        for to in [Yaml, Toml, Yaml, Json, Toml, Json] {
+            let r = conv(&text, from, to);
+            for i in 0..count {
+                let found = r.text.matches(&format!("<c{i}>")).count();
+                prop_assert_eq!(found, 1, "<c{}> {:?}->{:?}\n{}\n{}", i, from, to, text, r.text);
+            }
+            (text, from) = (r.text, to);
+        }
+        let doc = AnyDocument::from_str_as(&text, Json).unwrap();
+        prop_assert_eq!(plain(&doc.to_value().unwrap().0), v, "{}", text);
+    }
 
     /// JSON → YAML / TOML → JSON gives the same value, and so does reading the
     /// middle file directly.

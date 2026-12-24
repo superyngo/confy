@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-24
 
+- fix(core): a conversion keeps every comment. To TOML, those in lists and empty tables and beside a header were dropped; to YAML, those beside a list's or table's own line and in empty ones. A TOML list with comments takes a line per element. A comment above a section now goes with that section; it ended up in the table before it. Files without comments convert as before
 - fix(tui): the terminal version no longer waits for a schema. With a schema URL that does not answer, the screen stayed empty for 10 seconds and every edit froze it for 10 more. It loads in the background now, and a failure is reported once instead of after each edit. A local schema has to be a regular file of at most 10 MB
 - fix(web): the touch version opens offline after one visit to the site. The site's redirect from `/touch.html` to `/touch` left a stored page that browsers refuse, and the small start-up scripts and icons were not stored, so a phone offline got the desktop version or nothing
 - build(vscode): `@vscode/vsce` 4 and a newer `minimatch`, which clears all Dependabot alerts of the extension's build tools. The packaged extension has the same files. The publish workflow now runs on Node 22, which `vsce` 4 needs
