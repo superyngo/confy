@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.4.0] - 2026-12-25
+
+### 2026-12-25
+
+- chore: release v1.4.0
+
 ### 2026-12-24
 
 - docs: close the last ten P3 rows as `D115`–`D124` (and `D125`); record `B90` and `B91`
