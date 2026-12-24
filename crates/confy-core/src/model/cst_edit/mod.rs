@@ -45,7 +45,7 @@ use rename::rename;
 pub(crate) use replace_delete::extent_end_offset as trailing_blank_anchor;
 use replace_delete::{
     array_element_text, delete_many, edit_comment, extent_end_offset, insert_comment, remark,
-    reparse_document, replace_value, set_trailing_comment, table_fragment,
+    reparse_document, replace_sections, replace_value, set_trailing_comment, table_fragment,
 };
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 use tree_nav::node_at;
@@ -77,6 +77,8 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
         } => {
             if path.is_empty() {
                 reparse_document(&toml)?
+            } else if let Some(text) = replace_sections(syntax, &path, &toml)? {
+                return finish(text);
             } else {
                 match replace_value(&tree, &path, &toml)? {
                     Some(comment) => set_trailing_comment(&tree, &path, Some(&comment))?,
@@ -104,13 +106,16 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             on_collision,
             suggested_key,
         } => {
-            insert(
+            let text = insert(
                 &tree,
                 &target,
                 &toml,
                 on_collision,
                 suggested_key.as_deref(),
             )?;
+            if let Some(text) = text {
+                return finish(text);
+            }
             tree
         }
         Mutation::Rename { path, new_key } => {

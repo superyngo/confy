@@ -13,12 +13,12 @@ use super::keys::{key_path_text, mend_key, prefix_key, quote_key_seg};
 use super::rename::key_seg_token;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
-    array_element_text, delete_many, insert_comment, key_path, path_key_display, table_fragment,
-    table_member_spans, touching_comment_start,
+    array_element_text, delete_many, insert_comment, key_path, path_key_display, reparse_document,
+    table_fragment, table_member_spans, touching_comment_start,
 };
 use super::tree_nav::{
     extend_over_newline, fragment_key_segs, inline_raw_member_index, next_is_header, node_at,
-    node_start_root_index, resolve_insert_at,
+    node_start_root_index, put_in, resolve_insert_at,
 };
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::{MutateError, OnCollision, Target as InsTarget};
@@ -37,13 +37,15 @@ use taplo::syntax::{SyntaxKind, SyntaxNode};
 /// needs one (`<arrayKey>_<index>` for a scalar moved out of a keyed array);
 /// `None` keeps the generic `PLACEHOLDER_KEY`. Ignored when the fragment
 /// already carries its own key.
+///
+/// Returns the new text when the tree was left as it is, see [`put_in`].
 pub(crate) fn insert(
     tree: &SyntaxNode,
     target: &InsTarget,
     toml: &str,
     on_collision: OnCollision,
     suggested_key: Option<&str>,
-) -> Result<(), MutateError> {
+) -> Result<Option<String>, MutateError> {
     let (proj, idx) = walk(tree, "");
     insert_with(
         tree,
@@ -76,7 +78,7 @@ fn insert_with(
     on_collision: OnCollision,
     suggested_key: Option<&str>,
     below_comment: bool,
-) -> Result<(), MutateError> {
+) -> Result<Option<String>, MutateError> {
     let frag_text = if toml.ends_with('\n') {
         toml.to_string()
     } else {
@@ -143,7 +145,7 @@ fn insert_with(
     let (frag, synthesized_key) =
         parse_fragment_adapted(&frag_text, parent_is_array, suggested_key)?;
     if frag.children().next().is_none() && has_comment(&frag) {
-        return insert_comment(tree, target, &frag_text);
+        return insert_comment(tree, target, &frag_text).map(|()| None);
     }
 
     // A keyless `{ … }` element copied out of an array **unpacks** into its
@@ -230,7 +232,7 @@ fn insert_with(
             .take(target.index)
             .filter(|c| !matches!(c.kind, NodeKind::Comment(_)))
             .count();
-        return array_insert(&idx, &target.parent, element_index, &element);
+        return array_insert(&idx, &target.parent, element_index, &element).map(|()| None);
     }
 
     if matches!(parent.kind, NodeKind::ArrayOfTables) {
@@ -306,7 +308,7 @@ fn insert_with(
                     None => parent2.children.len(),
                 }
             };
-            insert_with(
+            let text = insert_with(
                 tree,
                 &proj2,
                 idx2,
@@ -319,8 +321,9 @@ fn insert_with(
                 None,
                 below_comment,
             )?;
+            debug_assert!(text.is_none(), "one row is spliced in");
         }
-        return Ok(());
+        return Ok(None);
     }
 
     // An inline-table destination: the parent is the `{ … }` itself, or a synthetic
@@ -366,7 +369,8 @@ fn insert_with(
             return Err(MutateError::Collision(new_segs.join(".")));
         }
         let raw_index = inline_raw_member_index(&idx, parent, target.index);
-        return inline_table_insert(&idx, &target.parent[..inline_len], raw_index, &frag);
+        return inline_table_insert(&idx, &target.parent[..inline_len], raw_index, &frag)
+            .map(|()| None);
     }
 
     let frag_segs = fragment_key_segs(&frag);
@@ -460,7 +464,7 @@ fn insert_with(
                 }
                 let i = velem.index();
                 vparent.splice_children(i..i + 1, new_els);
-                return Ok(());
+                return Ok(None);
             }
             OnCollision::Rename => {
                 // Append _2, _3, … to the **last** segment until the full path is free.
@@ -542,16 +546,12 @@ fn insert_with(
     // Release the index before the splice — see this function's doc comment.
     drop(idx);
     let mut els: Vec<_> = frag.children_with_tokens().collect();
-    for e in &els {
-        e.detach();
-    }
     let holds_below =
         before_first_header || ((parent_is_table || has_header) && joins_a_comment(tree, at));
     if holds_below && ends_in_comment(&frag_text) {
         els.extend(trivia_tokens("\n"));
     }
-    tree.splice_children(at..at, els);
-    Ok(())
+    Ok(put_in(tree, at, els))
 }
 
 /// Whether `frag` holds a comment, on its own line or at the end of one.
@@ -1363,7 +1363,7 @@ pub(crate) fn move_nodes(
         frags
     };
 
-    let tree = crate::model::toml_parse::parse(&delete_many(syntax, sources)?)
+    let mut tree = crate::model::toml_parse::parse(&delete_many(syntax, sources)?)
         .into_syntax()
         .clone_for_update();
     let (walked, new_idx) = walk(&tree, "");
@@ -1405,7 +1405,7 @@ pub(crate) fn move_nodes(
         } else {
             rows.len().saturating_sub(rows_after)
         };
-        if let Some(head) = aot_heads.get(&i) {
+        let text = if let Some(head) = aot_heads.get(&i) {
             let parsed = crate::model::toml_parse::parse(&frag);
             if let Some(e) = parsed.errors.first() {
                 return Err(MutateError::Fragment(e.to_string()));
@@ -1433,7 +1433,7 @@ pub(crate) fn move_nodes(
                 &node,
                 head,
                 on_collision,
-            )?;
+            )?
         } else {
             insert_with(
                 &tree,
@@ -1444,7 +1444,10 @@ pub(crate) fn move_nodes(
                 on_collision,
                 frag_key.as_deref(),
                 below_comment,
-            )?;
+            )?
+        };
+        if let Some(text) = text {
+            tree = reparse_document(&text)?;
         }
     }
     // In one piece: beside another comment, a second insert would find the

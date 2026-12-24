@@ -4,7 +4,7 @@
 use super::keys::prefix_entry_text;
 use super::move_paste::{ends_in_comment, joins_a_comment, rewrite_last_key};
 use super::replace_delete::{key_path, path_key_display, table_member_spans, MemberSpan};
-use super::tree_nav::{element_root_index, fragment_key_segs};
+use super::tree_nav::{element_root_index, fragment_key_segs, put_in};
 use crate::model::cst_project::{header_path, CstIndex};
 use crate::model::document::{MutateError, OnCollision};
 use crate::model::node::{Node, Seg};
@@ -49,7 +49,7 @@ pub(crate) fn aot_group_insert(
     frag: &SyntaxNode,
     head: &str,
     on_collision: OnCollision,
-) -> Result<(), MutateError> {
+) -> Result<Option<String>, MutateError> {
     let entries: Vec<SyntaxNode> = frag
         .children()
         .filter(|n| n.kind() == SyntaxKind::ENTRY)
@@ -121,12 +121,7 @@ pub(crate) fn aot_group_insert(
         return Err(MutateError::Fragment(e.to_string()));
     }
     let new = parse.into_syntax().clone_for_update();
-    let els: Vec<_> = new.children_with_tokens().collect();
-    for e in &els {
-        e.detach();
-    }
-    tree.splice_children(at..at, els);
-    Ok(())
+    Ok(put_in(tree, at, new.children_with_tokens().collect()))
 }
 
 /// Detach `entry` (a top-level `ENTRY` of `frag`) together with its trailing

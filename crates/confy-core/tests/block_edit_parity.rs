@@ -566,3 +566,59 @@ fn a_rename_reanchor_stays_linear_on_a_large_document() {
         "rename re-anchor took {elapsed:?} — the per-node span query is back"
     );
 }
+
+/// Moving, pasting and replacing a table of 3,200 sections spliced them in one by
+/// one, each through the whole document: 1.1 s and, for the replacement, 77 s in a
+/// release build. The bound holds in a debug build.
+#[test]
+fn a_table_of_many_sections_moves_and_changes_at_once() {
+    use confy_core::model::document::{ConfigDocument, Mutation, OnCollision, Target};
+    let sections: String = (0..3200).map(|i| format!("[t.x{i}]\na = 1\n")).collect();
+    let (rest, last) = ("z = 1\n", "[u]\nb = 1\n");
+    let src = format!("{rest}{sections}{last}");
+    let moved = format!("{rest}{last}{sections}");
+    let t = vec![Seg::Key("t".into())];
+    let end = Target {
+        parent: Vec::new(),
+        index: 3,
+    };
+    let start = std::time::Instant::now();
+    let apply = |src: &str, m: Mutation| {
+        let mut doc = AnyDocument::from_str_as(src, DocFormat::Toml).unwrap();
+        doc.apply(m).unwrap()
+    };
+    let out = apply(
+        &src,
+        Mutation::Move {
+            sources: vec![t.clone()],
+            target: end,
+            on_collision: OnCollision::Cancel,
+        },
+    );
+    assert!(out == moved);
+    let without = apply(&src, Mutation::Delete { path: t.clone() });
+    let out = apply(
+        &without,
+        Mutation::Insert {
+            target: Target {
+                parent: Vec::new(),
+                index: 2,
+            },
+            fragment: sections.clone(),
+            on_collision: OnCollision::Cancel,
+            suggested_key: None,
+        },
+    );
+    assert!(out == moved);
+    let changed = sections.replace("a = 1", "a = 2");
+    let out = apply(
+        &src,
+        Mutation::Replace {
+            path: t,
+            fragment: changed.clone(),
+        },
+    );
+    assert!(out == format!("{rest}{changed}{last}"));
+    let elapsed = start.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+}

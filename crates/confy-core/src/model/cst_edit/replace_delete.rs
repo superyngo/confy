@@ -331,23 +331,42 @@ pub(crate) fn table_fragment(
 }
 
 /// Block-rewrite a table that has member *sections* (`$EDITOR` on a `[T/S]`,
-/// scattered or not, or on a mixed table): remove every member span and splice
-/// the edited block in at the first member **section**'s position. With more
-/// than one span (a consolidation) the block must stay inside the table —
-/// every header under the table's path, and header-led (a leading top-level
-/// entry would attach to whatever section precedes the splice point).
-pub(crate) fn replace_table_spans(
+/// scattered or not, or on a mixed table), a `[[…]]` entry or a whole group:
+/// the edited block goes in at the first member **section**'s position, and the
+/// other member spans go. With more than one span apart from each other (a
+/// consolidation) the block must stay inside the table — every header under the
+/// table's path, and header-led (a leading top-level entry would attach to
+/// whatever section precedes the splice point).
+///
+/// Returns the new document, or `None` when `path` is something else. The text is
+/// rebuilt at once, as in [`remark_table_spans`].
+pub(crate) fn replace_sections(
     tree: &SyntaxNode,
     path: &[Seg],
-    spans: &[MemberSpan],
     toml: &str,
-) -> Result<(), MutateError> {
+) -> Result<Option<String>, MutateError> {
+    let (proj, idx) = walk(tree, "");
+    let is_table = matches!(path.last(), Some(Seg::Key(_)))
+        && node_at(&proj.root, path).is_some_and(|n| matches!(n.kind, NodeKind::Table));
+    let is_group = !is_table
+        && idx
+            .iter()
+            .any(|(p, t)| p == path && matches!(t, Target::AotGroup | Target::AotEntry(_)));
+    let spans = match is_table || is_group {
+        true => table_member_spans(&idx, path),
+        false => Vec::new(),
+    };
+    let first = |s: &MemberSpan| matches!(s, MemberSpan::Section(_));
+    let Some(anchor) = spans.iter().position(first) else {
+        return Ok(None);
+    };
     let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
-    let frag = parse.into_syntax().clone_for_update();
-    if spans.len() > 1 {
+    let in_one = is_group && contiguous_span(&spans).is_some();
+    if spans.len() > 1 && !in_one {
+        let frag = parse.into_syntax();
         for h in frag.descendants().filter(|n| {
             matches!(
                 n.kind(),
@@ -373,30 +392,27 @@ pub(crate) fn replace_table_spans(
             ));
         }
     }
-    let anchor = spans
-        .iter()
-        .find_map(|s| match s {
-            MemberSpan::Section(s) => Some(s),
-            MemberSpan::Entry(_) => None,
-        })
-        .ok_or(MutateError::NotFound)?;
-    // Remove the other spans in reverse document order (handles re-query their
-    // positions, so earlier spans stay valid).
-    for s in spans.iter().rev() {
-        match s {
-            MemberSpan::Entry(e) => detach_entry_line(e),
-            MemberSpan::Section(s) if s.header != anchor.header => {
-                tree.splice_children(s.start()..s.end(), vec![]);
-            }
-            MemberSpan::Section(_) => {}
+    let full = tree.to_string();
+    let root: Vec<SyntaxElement> = tree.children_with_tokens().collect();
+    let offset = |i: usize| {
+        root.get(i)
+            .map_or(full.len(), |e| usize::from(e.text_range().start()))
+    };
+    let mut out = String::with_capacity(full.len() + toml.len());
+    let mut from = 0;
+    for (nth, span) in spans.iter().enumerate() {
+        let (start, end) = match span {
+            MemberSpan::Entry(e) => (e.index(), extend_over_newline_in(&root, e.index() + 1)),
+            MemberSpan::Section(s) => (s.start(), s.end()),
+        };
+        out.push_str(&full[from..offset(start)]);
+        if nth == anchor {
+            out.push_str(toml);
         }
+        from = offset(end);
     }
-    let els: Vec<_> = frag.children_with_tokens().collect();
-    for e in &els {
-        e.detach();
-    }
-    tree.splice_children(anchor.start()..anchor.end(), els);
-    Ok(())
+    out.push_str(&full[from..]);
+    Ok(Some(out))
 }
 
 pub(crate) fn replace_value(
@@ -405,17 +421,12 @@ pub(crate) fn replace_value(
     toml: &str,
 ) -> Result<Option<String>, MutateError> {
     let (proj, idx) = walk(tree, "");
-    // A table block-rewrites over its member spans: a pure `[T/D]` consolidates
-    // its member lines at the first one; any table with member sections —
-    // `[T/S]` (scattered or not) or mixed — consolidates at its first section.
+    // A pure `[T/D]` consolidates its member lines at the first one. Whatever has
+    // sections went through `replace_sections`.
     if node_at(&proj.root, path).is_some_and(|n| matches!(n.kind, NodeKind::Table))
         && matches!(path.last(), Some(Seg::Key(_)))
     {
-        let spans = table_member_spans(&idx, path);
-        if spans.iter().any(|s| matches!(s, MemberSpan::Section(_))) {
-            return replace_table_spans(tree, path, &spans, toml).map(|()| None);
-        }
-        if !spans.is_empty() {
+        if !table_member_spans(&idx, path).is_empty() {
             return replace_dotted_table(tree, &idx, path, toml).map(|()| None);
         }
         if inline_ancestor_len(&proj.root, path).is_some() {
@@ -426,24 +437,6 @@ pub(crate) fn replace_value(
         Some(t) => t,
         None => return Err(MutateError::NotFound),
     };
-    // Replace of a whole `[[aot]]` entry or group, sub-sections included.
-    if let Target::AotGroup | Target::AotEntry(_) = &target {
-        let spans = table_member_spans(&idx, path);
-        let Some((start, end)) = contiguous_span(&spans) else {
-            return replace_table_spans(tree, path, &spans, toml).map(|()| None);
-        };
-        let parse = crate::model::toml_parse::parse(toml);
-        if let Some(e) = parse.errors.first() {
-            return Err(MutateError::Fragment(e.to_string()));
-        }
-        let frag = parse.into_syntax().clone_for_update();
-        let els: Vec<_> = frag.children_with_tokens().collect();
-        for e in &els {
-            e.detach();
-        }
-        tree.splice_children(start..end, els);
-        return Ok(None);
-    }
     let is_keyed_entry = matches!(target, Target::Entry(_));
     let value = match target {
         Target::Entry(entry) => entry

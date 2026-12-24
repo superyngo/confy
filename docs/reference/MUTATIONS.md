@@ -109,7 +109,7 @@ row you edited is where the result appears.
 A consolidating rewrite (2+ spans) is what a **Block** commit produces for a scattered table;
 its legality is whatever the whole-file reparse and the key check accept. The two older
 guards — "every header must stay inside the table's subtree" and "the block must start with a
-`[header]` line" (`model/cst_edit/replace_delete.rs`, `replace_table_spans`) — no longer apply
+`[header]` line" (`model/cst_edit/replace_delete.rs`, `replace_sections`) — no longer apply
 to it: they existed because the old mechanism could only consolidate in place, so a header
 leaving the subtree was necessarily an accident, and with a Block it is an intent. They are
 still enforced on the path that reaches them, a `Mutation::Replace` at a **keyed** table path
@@ -119,7 +119,7 @@ with 2+ spans; the Block route commits at `path: []`, so no host reaches them to
 
 Per-variant behaviour of the closed `Mutation` set (the model layer's only document operations).
 Each variant is a rowan green-tree splice with newline/indent normalization, or rebuilds the text
-(every Delete, TOML's Remark, `SetTrailingBlankLines`); **every mutation is
+(every Delete, TOML's Remark and Replace of sections, `SetTrailingBlankLines`); **every mutation is
 atomic** (edited on a `clone_for_update` copy, committed only on success, then semantically
 validated). Validation's serialize + re-parse doubles as the normalization back to an immutable
 tree, so `apply` returns `(SyntaxNode, String)` and the caller commits both — one serialize and
@@ -154,6 +154,10 @@ instead of filtering `tree.children()`, and `section_span_text` reads its span o
 — immutable data in the same child order, materializing nothing. **(3)** Drop the index before
 the splice: `insert_with` takes its `CstIndex` **by value** and drops it after the position is
 resolved, because a splice renumbers every live handle under the spliced parent.
+
+**Many rows go in as text.** Each element spliced into the ROOT copies the ROOT's child list, so a
+table of thousands of sections took seconds. `put_in` (`tree_nav.rs`) splices up to 64 rows and
+headers and returns the new document text for more; `replace_sections` always builds the text.
 
 Together these took `Move ×8` at 7,001 nodes from **2.27 s to 158 ms (−93%)**, within 2× of the
 YAML backend's 82 ms; `Move ×1` went 296 ms → 33 ms. The remaining gap is the per-source

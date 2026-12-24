@@ -217,6 +217,30 @@ pub(crate) fn is_header(n: &SyntaxNode) -> bool {
     )
 }
 
+/// How many rows and headers [`put_in`] splices at most.
+const FEW: usize = 64;
+
+/// Put `els`, the children of a parsed fragment, into the ROOT as children `at..`.
+/// Each one spliced in goes through the whole tree, so many of them are not: the
+/// text of the document with them is returned instead, for the caller to parse.
+pub(crate) fn put_in(tree: &SyntaxNode, at: usize, els: Vec<SyntaxElement>) -> Option<String> {
+    if els.iter().filter(|e| e.as_node().is_some()).count() <= FEW {
+        els.iter().for_each(|e| e.detach());
+        tree.splice_children(at..at, els);
+        return None;
+    }
+    let ahead = tree.green();
+    let ahead = ahead
+        .children()
+        .take(at)
+        .map(|c| usize::from(c.text_len()))
+        .sum();
+    let mut text = tree.to_string();
+    let new: String = els.iter().map(|e| e.to_string()).collect();
+    text.insert_str(ahead, &new);
+    Some(text)
+}
+
 /// If the element at `at` is a `NEWLINE`, return `at + 1` (so a splice consumes it),
 /// else `at`.
 pub(crate) fn extend_over_newline(parent: &SyntaxNode, at: usize) -> usize {
