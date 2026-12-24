@@ -363,6 +363,7 @@ crates/confy-tui/src/    ratatui TUI + CLI; depends on confy-core, `pub use conf
                    (rows/source_path/bom/disk_text/detail_scroll/help_scroll/table_offset); App::save = serialize → write_document,
                    asking first (`SaveConflict`) when another program changed the file (`changed_on_disk`)
     state.rs       thin re-export of confy_core::session::state
+    input.rs       what a key does in each mode (handle_key → KeyOutcome); needs no terminal
     keys.rs        KeyAction mapping + help text
     insertion.rs   thin re-export of confy_core::session::insertion
     selection.rs   thin re-export of confy_core::session::selection
