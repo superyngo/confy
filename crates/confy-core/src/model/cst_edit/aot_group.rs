@@ -2,11 +2,11 @@
 //! out of `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
 use super::keys::prefix_entry_text;
-use super::move_paste::rewrite_last_key;
+use super::move_paste::{ends_in_comment, rewrite_last_key};
 use super::replace_delete::{
     key_path, path_key_display, section_end_strict_from, table_member_spans, MemberSpan,
 };
-use super::tree_nav::{element_root_index, fragment_key_segs};
+use super::tree_nav::{element_root_index, fragment_key_segs, next_is_header};
 use crate::model::cst_project::{header_path, CstIndex};
 use crate::model::document::{MutateError, OnCollision};
 use crate::model::node::{Node, Seg};
@@ -39,7 +39,9 @@ pub(crate) fn contiguous_span(spans: &[MemberSpan]) -> Option<(usize, usize)> {
 /// comments travel. Keys never collide with sibling entries (each `[[…]]` opens a
 /// fresh namespace); duplicate keys *within* the body (several pasted nodes
 /// sharing a key) follow `on_collision`: Cancel surfaces `Collision`, Rename
-/// suffixes later duplicates, Overwrite drops the earlier occurrence.
+/// suffixes later duplicates, Overwrite drops the earlier occurrence. `head` is the
+/// comment for the new `[[…]]` line, or empty.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn aot_group_insert(
     tree: &SyntaxNode,
     idx: &CstIndex,
@@ -47,6 +49,7 @@ pub(crate) fn aot_group_insert(
     group_path: &[Seg],
     index: usize,
     frag: &SyntaxNode,
+    head: &str,
     on_collision: OnCollision,
 ) -> Result<(), MutateError> {
     let entries: Vec<SyntaxNode> = frag
@@ -107,8 +110,15 @@ pub(crate) fn aot_group_insert(
     };
 
     let body = frag.to_string();
-    let text = format!("[[{}]]\n{}", path_key_display(group_path), body);
-    let parse = taplo::parser::parse(&text);
+    let mut text = format!("[[{}]]", path_key_display(group_path));
+    if !head.is_empty() {
+        text += &format!(" {head}");
+    }
+    text += &format!("\n{body}");
+    if ends_in_comment(&body) && next_is_header(tree, at) {
+        text.push('\n');
+    }
+    let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -165,15 +175,14 @@ pub(crate) fn aot_entry_end_from(header: &SyntaxNode, group_path: &[Seg]) -> usi
 /// One member event within a `[[…]]` entry's body span: a nested `[table]`
 /// header (path relative to the entry's own group-path ancestor — empty
 /// means "back at the entry's own top level") or a `key = value` entry
-/// line's own source text. Shared by `aot_entry_member_fragments` (flattens
+/// line's own source text. A header comes with the comment on its line. Shared by `aot_entry_member_fragments` (flattens
 /// to dotted form for a table/root destination) and `aot_entry_section_body`
 /// (keeps headers verbatim for an atomic AoT-group-destination move, ADR
 /// 0004 §3) — the two output shapes each insert engine needs, over the
 /// identical tree walk.
 enum EntryEvent {
-    Header(Vec<Seg>),
+    Header(Vec<Seg>, String),
     Entry(String),
-    /// A comment line. The flattened form has no place for it and drops it.
     Comment(String),
 }
 
@@ -189,13 +198,15 @@ fn walk_aot_entry_body(
         let MemberSpan::Section(header) = span else {
             continue;
         };
-        if nth > 0 {
-            if idx_target_is_aot(header) {
-                return Err(MutateError::Unsupported);
-            }
-            let below = header_path(header)[group_keys..].to_vec();
-            events.push(EntryEvent::Header(below));
+        if nth > 0 && idx_target_is_aot(header) {
+            return Err(MutateError::Unsupported);
         }
+        let comment = header
+            .children_with_tokens()
+            .find(|c| c.kind() == SyntaxKind::COMMENT)
+            .map_or(String::new(), |c| c.to_string().trim_end().to_string());
+        let below = header_path(header)[group_keys..].to_vec();
+        events.push(EntryEvent::Header(below, comment));
         for el in &els[header.index() + 1..section_end_strict_from(header)] {
             match el {
                 NodeOrToken::Token(t) if t.kind() == SyntaxKind::COMMENT => {
@@ -217,7 +228,8 @@ fn walk_aot_entry_body(
 /// verbatim (one fragment each), and every sub-section flattened to dotted
 /// entries (`[fruit.physical]` + `color = "red"` → `physical.color = "red"`; the
 /// prefix is the section's header path relative to the entry, deeper nesting the
-/// same). `Err(Unsupported)` when the entry holds a nested `[[…]]` sub-group,
+/// same). A comment goes with the entry below it, as a line above that one; those
+/// after the last entry stay below it. `Err(Unsupported)` when the entry holds a nested `[[…]]` sub-group,
 /// which has no dotted form.
 pub(crate) fn aot_entry_member_fragments(
     tree: &SyntaxNode,
@@ -225,17 +237,31 @@ pub(crate) fn aot_entry_member_fragments(
     entry_path: &[Seg],
 ) -> Result<Vec<String>, MutateError> {
     let mut prefix = String::new();
-    let mut frags = Vec::new();
+    let mut frags: Vec<String> = Vec::new();
+    let mut comments = String::new();
     for ev in walk_aot_entry_body(tree, idx, entry_path)? {
         match ev {
-            EntryEvent::Header(rel) => prefix = path_key_display(&rel),
-            EntryEvent::Entry(text) => frags.push(if prefix.is_empty() {
-                format!("{text}\n")
-            } else {
-                format!("{}\n", prefix_entry_text(&prefix, &text)?)
-            }),
-            EntryEvent::Comment(_) => {}
+            EntryEvent::Header(rel, comment) => {
+                prefix = path_key_display(&rel);
+                if !comment.is_empty() {
+                    comments += &format!("{comment}\n");
+                }
+            }
+            EntryEvent::Entry(text) => {
+                let above = std::mem::take(&mut comments);
+                frags.push(if prefix.is_empty() {
+                    format!("{above}{text}\n")
+                } else {
+                    format!("{above}{}\n", prefix_entry_text(&prefix, &text)?)
+                });
+            }
+            EntryEvent::Comment(text) => comments += &format!("{text}\n"),
         }
+    }
+    match frags.last_mut() {
+        Some(last) => last.push_str(&comments),
+        None if !comments.is_empty() => frags.push(comments),
+        None => {}
     }
     Ok(frags)
 }
@@ -249,22 +275,29 @@ pub(crate) fn aot_entry_member_fragments(
 /// reconstructing the same nested structure atomically instead of losing it
 /// to a dotted-key rewrite. `Err(Unsupported)` on a nested `[[…]]` sub-group,
 /// same as `aot_entry_member_fragments` (it has no dotted/atomic form either).
+/// Comes with the comment on the entry's own `[[…]]` line, or an empty string.
 pub(crate) fn aot_entry_section_body(
     tree: &SyntaxNode,
     idx: &CstIndex,
     entry_path: &[Seg],
-) -> Result<String, MutateError> {
+) -> Result<(String, String), MutateError> {
+    let mut head = String::new();
     let mut body = String::new();
     for ev in walk_aot_entry_body(tree, idx, entry_path)? {
         match ev {
-            EntryEvent::Header(rel) => body.push_str(&format!("[{}]\n", path_key_display(&rel))),
+            EntryEvent::Header(rel, comment) if rel.is_empty() => head = comment,
+            EntryEvent::Header(rel, comment) => {
+                body += &format!("[{}] {comment}", path_key_display(&rel));
+                body.truncate(body.trim_end().len());
+                body.push('\n');
+            }
             EntryEvent::Entry(text) | EntryEvent::Comment(text) => {
                 body.push_str(&text);
                 body.push('\n');
             }
         }
     }
-    Ok(body)
+    Ok((head, body))
 }
 
 /// Whether a header node is a `[[aot]]` entry (vs a `[table]`).

@@ -17,6 +17,7 @@
 //! byte-perfect multiline-array element insert/delete spacing.
 
 mod aot_group;
+mod check_keys;
 mod convert;
 mod dotted_table;
 pub(crate) mod escape;
@@ -31,6 +32,7 @@ use crate::model::cst_project::{walk, Target};
 use crate::model::document::{MutateError, Mutation};
 use crate::model::node::{NodeKind, Seg};
 use aot_group::aot_entry_member_fragments;
+use check_keys::check_keys;
 use convert::convert_kind;
 use dotted_table::{
     dotted_ancestor_prefix_len, inline_ancestor_len, inline_member_entries, strip_key_prefix,
@@ -42,8 +44,8 @@ use rename::rename;
 /// mutation itself splices at.
 pub(crate) use replace_delete::extent_end_offset as trailing_blank_anchor;
 use replace_delete::{
-    delete_many, edit_comment, extent_end_offset, insert_comment, remark, reparse_document,
-    replace_value, section_text, set_trailing_comment, table_fragment,
+    array_element_text, delete_many, edit_comment, extent_end_offset, insert_comment, remark,
+    reparse_document, replace_value, section_text, set_trailing_comment, table_fragment,
 };
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 use tree_nav::node_at;
@@ -54,11 +56,9 @@ use tree_nav::node_at;
 ///
 /// The mutation runs on a `clone_for_update` (mutable) tree, which must be
 /// normalized back to an immutable tree so the next `apply` can
-/// `clone_for_update` again. That normalization is a serialize + re-parse — and
-/// `validate_semantics` needed exactly the same serialize + re-parse for its DOM
-/// check, so the two used to run back-to-back on every mutation, doing the whole
-/// job twice. They now share one serialize and one parse; the caller gets both
-/// results back rather than recomputing them.
+/// `clone_for_update` again. That normalization is a serialize + re-parse, which
+/// the key check in [`finish`] shares; the caller gets both results back rather
+/// than recomputing them.
 pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), MutateError> {
     let tree = syntax.clone_for_update();
     // Fragments are user-authored text that every splice below re-parses
@@ -136,8 +136,10 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             set_trailing_comment(&tree, &path, comment.as_deref())?
         }
         Mutation::SetTrailingBlankLines { path, n } => {
-            let end = extent_end_offset(&tree, &path)?;
-            let text = tree.to_string();
+            // On the tree as it stands: a mutable one with a live index over it
+            // takes quadratic time to list its children.
+            let end = extent_end_offset(syntax, &path)?;
+            let text = syntax.to_string();
             reparse_document(&crate::model::blank_lines::splice(&text, end, n))?
         }
     };
@@ -145,41 +147,17 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
 }
 
 /// Validate an edited document's text and hand back the normalized tree with it.
+/// Besides the syntax, no key may be defined twice ([`check_keys`]): that catches
+/// what the targeted checks before an edit can't see, such as a whole-document
+/// `$EDITOR` rewrite that brings in a second `[a]`.
 fn finish(text: String) -> Result<(SyntaxNode, String), MutateError> {
-    // One serialize, one parse, used for both the DOM check and the normalized
-    // tree the caller commits. Cloning `Parse` only bumps the green node's
-    // refcount, so both consuming views are effectively free.
-    let parse = taplo::parser::parse(&text);
+    let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Illegal(e.to_string()));
     }
-    validate_dom(parse.clone().into_dom())?;
-    Ok((parse.into_syntax(), text))
-}
-
-/// Semantic backstop run on every successful mutation before commit, next to the
-/// syntax check in `finish`: taplo's parser is syntax-only (a duplicate `[a]` section or re-defined key parses
-/// clean), so the result is checked with taplo's DOM validation, which rejects
-/// conflicting keys / table redefinitions while accepting every legal layout
-/// (scattered `[a] … [a.sub]`, dotted siblings, AoT re-openings, the
-/// `fruit.apple` mixed pattern). Catches duplicates the targeted pre-checks
-/// can't see — e.g. a whole-document or block `$EDITOR` rewrite that introduces
-/// a duplicate section.
-///
-/// Takes an already-built DOM so the mutation path can share its single parse
-/// with the normalization re-parse (see `apply`).
-fn validate_dom(dom: taplo::dom::Node) -> Result<(), MutateError> {
-    if let Err(errors) = dom.validate() {
-        if let Some(e) = errors.into_iter().next() {
-            return Err(match &e {
-                taplo::dom::Error::ConflictingKeys { key, .. } => {
-                    MutateError::Collision(key.value().to_string())
-                }
-                other => MutateError::Illegal(other.to_string()),
-            });
-        }
-    }
-    Ok(())
+    let syntax = parse.into_syntax();
+    check_keys(&syntax)?;
+    Ok((syntax, text))
 }
 
 /// Serialize the node at `path` as a standalone fragment (clipboard / `$EDITOR`).
@@ -238,7 +216,8 @@ pub(crate) fn serialize_fragment_impl(syntax: &SyntaxNode, path: &[Seg], relativ
         None => return String::new(),
     };
     match target {
-        Target::Entry(n) | Target::ArrayElement(n) => {
+        Target::ArrayElement(n) => format!("{}\n", array_element_text(n)),
+        Target::Entry(n) => {
             let strip = if relative {
                 dotted_ancestor_prefix_len(&idx, &proj.root, path)
             } else {
@@ -285,7 +264,7 @@ pub(crate) fn serialize_fragment_impl(syntax: &SyntaxNode, path: &[Seg], relativ
 ///
 /// `pub` (not `pub(crate)`) so the TUI crate's paste-forming can pre-check it.
 pub fn joinable_entry(text: &str) -> bool {
-    let parse = taplo::parser::parse(text);
+    let parse = crate::model::toml_parse::parse(text);
     parse.errors.is_empty()
         && !parse.into_syntax().descendants().any(|n| {
             matches!(

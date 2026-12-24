@@ -13,17 +13,18 @@ use super::keys::{key_path_text, mend_key, prefix_key, quote_key_seg};
 use super::rename::key_seg_token;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
-    delete_many, insert_comment, key_path, path_key_display, section_end_strict_from, section_text,
-    table_fragment, table_member_spans,
+    array_element_text, delete_many, insert_comment, key_path, path_key_display,
+    section_end_strict_from, section_text, table_fragment, table_member_spans,
 };
 use super::tree_nav::{
-    extend_over_newline, fragment_key_segs, inline_raw_member_index, node_at, resolve_insert_at,
+    extend_over_newline, fragment_key_segs, inline_raw_member_index, next_is_header, node_at,
+    resolve_insert_at,
 };
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::{MutateError, OnCollision, Target as InsTarget};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, Seg};
 use crate::model::slot::Slot;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 
@@ -128,6 +129,9 @@ fn insert_with(
     //    `placeholder` key (`key+`).
     let (frag, synthesized_key) =
         parse_fragment_adapted(&frag_text, parent_is_array, suggested_key)?;
+    if frag.children().next().is_none() && has_comment(&frag) {
+        return insert_comment(tree, target, &frag_text);
+    }
 
     // A keyless `{ … }` element copied out of an array **unpacks** into its
     // member entries for a table/root/[A/T] destination — matching the cut path
@@ -225,6 +229,7 @@ fn insert_with(
             &target.parent,
             target.index,
             &frag,
+            "",
             on_collision,
         );
     }
@@ -249,8 +254,7 @@ fn insert_with(
             .skip(target.index)
             .find(|c| !matches!(c.kind, NodeKind::Comment(_)))
             .map(|c| c.path.clone());
-        for e in &top_entries {
-            let entry_text = format!("{}\n", e.to_string().trim());
+        for entry_text in entry_texts(&frag) {
             let (proj2, idx2) = walk(tree, "");
             let index = {
                 let parent2 = node_at(&proj2.root, &target.parent).ok_or(MutateError::NotFound)?;
@@ -298,6 +302,9 @@ fn insert_with(
             return Err(MutateError::Illegal(
                 "a table cannot be inserted into an inline table".into(),
             ));
+        }
+        if has_comment(&frag) {
+            return Err(comment_in_inline_table());
         }
         let prefix: Vec<String> = target.parent[inline_len..]
             .iter()
@@ -423,7 +430,8 @@ fn insert_with(
     let at = if implicit_scope_parent && !has_header {
         // Synthesize the table's own `[…]` section at its first definition and
         // put the entry right under the new header.
-        let parsed = taplo::parser::parse(&format!("[{}]\n", path_key_display(&target.parent)));
+        let parsed =
+            crate::model::toml_parse::parse(&format!("[{}]\n", path_key_display(&target.parent)));
         if let Some(e) = parsed.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }
@@ -469,12 +477,53 @@ fn insert_with(
     };
     // Release the index before the splice — see this function's doc comment.
     drop(idx);
-    let els: Vec<_> = frag.children_with_tokens().collect();
+    let mut els: Vec<_> = frag.children_with_tokens().collect();
     for e in &els {
         e.detach();
     }
+    if parent_is_table && ends_in_comment(&frag_text) && next_is_header(tree, at) {
+        els.extend(trivia_tokens("\n"));
+    }
     tree.splice_children(at..at, els);
     Ok(())
+}
+
+/// Whether `frag` holds a comment, on its own line or at the end of one.
+fn has_comment(frag: &SyntaxNode) -> bool {
+    frag.descendants_with_tokens()
+        .any(|e| e.kind() == SyntaxKind::COMMENT)
+}
+
+fn comment_in_inline_table() -> MutateError {
+    MutateError::Illegal("a comment cannot go into an inline table".into())
+}
+
+/// Whether the last line of `text` is a comment. Right above a header it would
+/// belong to that header, so a blank line has to follow it.
+pub(crate) fn ends_in_comment(text: &str) -> bool {
+    let last = text.trim_end().lines().last();
+    last.is_some_and(|l| l.trim_start().starts_with('#'))
+}
+
+/// The entries of a fragment without headers, each with the comment lines above
+/// it; the ones below the last entry go with that one.
+fn entry_texts(frag: &SyntaxNode) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    let mut comments = String::new();
+    for e in frag.children_with_tokens() {
+        match e.kind() {
+            SyntaxKind::COMMENT => comments += &format!("{}\n", e.to_string().trim()),
+            SyntaxKind::ENTRY => {
+                let above = std::mem::take(&mut comments);
+                texts.push(format!("{above}{}\n", e.to_string().trim()));
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = texts.last_mut() {
+        last.push_str(&comments);
+    }
+    texts
 }
 
 /// The header that opens the section of the table or `[[…]]` entry at `path`.
@@ -518,7 +567,7 @@ pub(crate) fn parse_fragment_adapted(
     into_array: bool,
     suggested_key: Option<&str>,
 ) -> Result<(SyntaxNode, bool), MutateError> {
-    let parse = taplo::parser::parse(frag_text);
+    let parse = crate::model::toml_parse::parse(frag_text);
     if parse.errors.is_empty() {
         let node = parse.into_syntax().clone_for_update();
         if into_array
@@ -541,7 +590,7 @@ pub(crate) fn parse_fragment_adapted(
         quote_key_seg(suggested_key.unwrap_or(PLACEHOLDER_KEY)),
         frag_text.trim_end()
     );
-    let parse2 = taplo::parser::parse(&wrapped);
+    let parse2 = crate::model::toml_parse::parse(&wrapped);
     match parse2.errors.first() {
         Some(e) => Err(MutateError::Fragment(e.to_string())),
         None => Ok((parse2.into_syntax().clone_for_update(), true)),
@@ -556,7 +605,10 @@ pub(crate) fn parse_fragment_adapted(
 /// inline table. A multi-line value (multiline string/array) can't live on the
 /// inline table's single line, so it surfaces as a `Fragment` error.
 pub(crate) fn wrap_keyed_as_inline_element(frag_text: &str) -> Result<SyntaxNode, MutateError> {
-    let pre = taplo::parser::parse(frag_text);
+    let pre = crate::model::toml_parse::parse(frag_text);
+    if pre.errors.is_empty() && has_comment(&pre.clone().into_syntax()) {
+        return Err(comment_in_inline_table());
+    }
     let inner = if pre.errors.is_empty() {
         let entries: Vec<String> = pre
             .into_syntax()
@@ -572,7 +624,7 @@ pub(crate) fn wrap_keyed_as_inline_element(frag_text: &str) -> Result<SyntaxNode
     } else {
         frag_text.trim().to_string()
     };
-    let parse = taplo::parser::parse(&format!("__w = {{ {inner} }}\n"));
+    let parse = crate::model::toml_parse::parse(&format!("__w = {{ {inner} }}\n"));
     match parse.errors.first() {
         Some(e) => Err(MutateError::Fragment(e.to_string())),
         None => Ok(parse.into_syntax().clone_for_update()),
@@ -583,27 +635,33 @@ pub(crate) fn wrap_keyed_as_inline_element(frag_text: &str) -> Result<SyntaxNode
 /// (`k = v`, one per element). The inverse of `wrap_keyed_as_inline_element`:
 /// moving such an element out of an array into a table **unpacks** it back into
 /// keyed entries (each insert runs the per-leaf collision check). An empty `{}`
-/// or any other value returns `None` and gets a synthesized key instead.
+/// or any other value returns `None` and gets a synthesized key instead. The
+/// element's own comment becomes a line above the first entry.
 pub(crate) fn unpack_inline_table(value_text: &str) -> Option<Vec<String>> {
-    let parse = taplo::parser::parse(&format!("__w = {}\n", value_text.trim()));
+    let parse = crate::model::toml_parse::parse(&format!("__w = {}\n", value_text.trim()));
     if !parse.errors.is_empty() {
         return None;
     }
-    let it = parse
-        .into_syntax()
-        .descendants()
+    let entry = parse.into_syntax().first_child()?;
+    let it = entry
+        .children()
         .find(|n| n.kind() == SyntaxKind::VALUE)
         .and_then(|v| struct_node(&v))
         .filter(|n| n.kind() == SyntaxKind::INLINE_TABLE)?;
-    let entries: Vec<String> = it
+    let mut entries: Vec<String> = it
         .children()
         .filter(|c| c.kind() == SyntaxKind::ENTRY)
         .map(|e| format!("{}\n", e.to_string().trim()))
         .collect();
-    if entries.is_empty() {
-        return None;
+    let comment = entry
+        .children_with_tokens()
+        .find(|e| e.kind() == SyntaxKind::COMMENT);
+    if let Some(comment) = comment {
+        entries
+            .first_mut()?
+            .insert_str(0, &format!("{}\n", comment.to_string().trim()));
     }
-    Some(entries)
+    (!entries.is_empty()).then_some(entries)
 }
 
 /// D5 (TOML table-capture): within a table/root the legal layout is partitioned —
@@ -688,17 +746,19 @@ pub(crate) fn array_insert(
         .collect();
 
     let lead = array_element_lead(&arr);
-    let has_comment = |tail: &[taplo::syntax::SyntaxElement]| {
+    let is_commented = |tail: &[taplo::syntax::SyntaxElement]| {
         tail.iter().any(|e| e.kind() == SyntaxKind::COMMENT)
     };
     let own_line = trivia_tokens("\n");
     // The element's own `#` comment goes after its comma, and needs the rest of
     // the line, which a one-line array does not have.
     let mut new_tail = detach_value_tail(&NodeOrToken::Node(new_val.clone()));
-    if !has_comment(&new_tail) {
+    if !is_commented(&new_tail) {
         new_tail.clear();
     } else if !arr.to_string().contains('\n') {
-        return Err(MutateError::Unsupported);
+        return Err(MutateError::Illegal(
+            "a comment cannot go into an array on one line".into(),
+        ));
     }
     if index < value_pos.len() {
         // Land before the existing element, *after* its own lead trivia: the new
@@ -712,6 +772,29 @@ pub(crate) fn array_insert(
         ins.extend(array_sep_with(&lead));
         ins.splice(2..2, new_tail);
         arr.splice_children(at..at, ins);
+    } else if let Some(comma) = value_pos.last().and_then(|&last| comma_after(&els, last)) {
+        // After the last element's comma and comment, with a comma of its own.
+        let comment = els[comma + 1..]
+            .iter()
+            .position(|e| e.kind() != SyntaxKind::WHITESPACE)
+            .map(|i| comma + 1 + i)
+            .filter(|&i| els[i].kind() == SyntaxKind::COMMENT);
+        let lead = match lead.contains('\n') || comment.is_none() {
+            true => lead,
+            false => "\n  ".to_string(),
+        };
+        let mut ins = array_sep_with(&lead);
+        let sep = ins.remove(0);
+        ins.push(NodeOrToken::Node(new_val));
+        ins.push(sep);
+        let at = comment.unwrap_or(comma) + 1;
+        if !new_tail.is_empty() {
+            ins.extend(new_tail);
+            if els[at].kind() != SyntaxKind::NEWLINE {
+                ins.extend(own_line);
+            }
+        }
+        arr.splice_children(at..at, ins);
     } else if let Some(&last) = value_pos.last() {
         // taplo bakes what follows the last element up to the end of its line *into*
         // that element's VALUE node (`[ 1 ]` → VALUE "1 "), so appending after the
@@ -719,7 +802,7 @@ pub(crate) fn array_insert(
         // comment. Move it out: a comment stays with its element, after the comma;
         // padding goes after the new element, where it belongs (`[ 1, 9 ]`).
         let tail = detach_value_tail(&els[last]);
-        let (mut ins, pad) = if has_comment(&tail) {
+        let (mut ins, pad) = if is_commented(&tail) {
             let lead = match lead.contains('\n') {
                 true => lead,
                 false => "\n  ".to_string(),
@@ -769,6 +852,13 @@ pub(crate) fn array_insert(
     Ok(())
 }
 
+/// The index of the comma after the element at `value`, if it has one.
+fn comma_after(els: &[taplo::syntax::SyntaxElement], value: usize) -> Option<usize> {
+    let is_trivia = |k| matches!(k, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE);
+    let next = value + 1 + els[value + 1..].iter().position(|e| !is_trivia(e.kind()))?;
+    (els[next].kind() == SyntaxKind::COMMA).then_some(next)
+}
+
 /// Insert a keyed `ENTRY` into the inline table at `table_path`, at member `index`
 /// (or appended). taplo bakes the closing `}`'s leading whitespace into the last
 /// entry, so token surgery is brittle — instead the table is rebuilt from its
@@ -812,7 +902,7 @@ pub(crate) fn inline_table_insert(
         texts.push(new_text);
     }
     let built = format!("__v__ = {{ {} }}\n", texts.join(", "));
-    let parse = taplo::parser::parse(&built);
+    let parse = crate::model::toml_parse::parse(&built);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -880,7 +970,7 @@ fn detach_value_tail(el: &taplo::syntax::SyntaxElement) -> Vec<taplo::syntax::Sy
 /// lexed exactly as taplo would lex them in place (a newline+indent is two tokens,
 /// not one).
 fn array_sep_with(lead: &str) -> Vec<taplo::syntax::SyntaxElement> {
-    let frag = taplo::parser::parse(&format!("x = [0,{lead}0]\n"))
+    let frag = crate::model::toml_parse::parse(&format!("x = [0,{lead}0]\n"))
         .into_syntax()
         .clone_for_update();
     let arr = frag
@@ -910,7 +1000,7 @@ pub(crate) fn trivia_tokens(text: &str) -> Vec<taplo::syntax::SyntaxElement> {
     if text.is_empty() {
         return vec![];
     }
-    let frag = taplo::parser::parse(&format!("x = [{text}0]\n"))
+    let frag = crate::model::toml_parse::parse(&format!("x = [{text}0]\n"))
         .into_syntax()
         .clone_for_update();
     let arr = frag
@@ -960,7 +1050,7 @@ pub(crate) fn rewrite_last_key(frag: &SyntaxNode, new_seg: &str) -> Result<(), M
         .filter_map(key_seg_token)
         .last()
         .ok_or_else(|| MutateError::Fragment("fragment key has no segment".into()))?;
-    let parse = taplo::parser::parse(&format!("{} = 0\n", quote_key_seg(new_seg)));
+    let parse = crate::model::toml_parse::parse(&format!("{} = 0\n", quote_key_seg(new_seg)));
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -1063,7 +1153,8 @@ pub(crate) fn move_nodes(
     // here: this is an entry's *own* body, whose sub-section headers belong
     // inside the destination group). Stays valid across the `dest_packs`-join
     // below, which is skipped when there is a composite.
-    let mut aot_composite_idxs: HashSet<usize> = HashSet::new();
+    // The value is the comment on the entry's `[[…]]` line.
+    let mut aot_heads: HashMap<usize, String> = HashMap::new();
     let mut comments: Vec<String> = Vec::new();
     for p in sources {
         if let Some(NodeKind::Comment(text)) = node_at(&proj.root, p).map(|n| &n.kind) {
@@ -1130,7 +1221,7 @@ pub(crate) fn move_nodes(
             // generic `placeholder`. The destination format is then applied by
             // `insert` (dotted prefix, inline-table splice, …).
             Target::ArrayElement(value) => {
-                let text = value.to_string();
+                let text = array_element_text(&value);
                 let dest_is_array = node_at(&proj.root, &target.parent)
                     .map(|n| matches!(n.kind, crate::model::node::NodeKind::Array))
                     .unwrap_or(false);
@@ -1153,8 +1244,9 @@ pub(crate) fn move_nodes(
             // destination before splicing it in as a new entry.
             Target::AotEntry(_) => {
                 if dest_is_aot {
-                    aot_composite_idxs.insert(frags.len());
-                    frags.push((aot_entry_section_body(syntax, &idx, p)?, None));
+                    let (head, body) = aot_entry_section_body(syntax, &idx, p)?;
+                    aot_heads.insert(frags.len(), head);
+                    frags.push((body, None));
                 } else {
                     frags.extend(
                         aot_entry_member_fragments(syntax, &idx, p)?
@@ -1172,7 +1264,7 @@ pub(crate) fn move_nodes(
     // a header-less keyed entry (bare values / sections keep the per-fragment path
     // and its own handling). Whole `[[…]]` entries stay entries of their own.
     let frags = if dest_packs
-        && aot_composite_idxs.is_empty()
+        && aot_heads.is_empty()
         && frags.len() > 1
         && frags.iter().all(|f| joinable_entry(&f.0))
     {
@@ -1189,7 +1281,7 @@ pub(crate) fn move_nodes(
         frags
     };
 
-    let tree = taplo::parser::parse(&delete_many(syntax, sources)?)
+    let tree = crate::model::toml_parse::parse(&delete_many(syntax, sources)?)
         .into_syntax()
         .clone_for_update();
     let walked = walk(&tree, "").0;
@@ -1221,8 +1313,8 @@ pub(crate) fn move_nodes(
         } else {
             rows.len().saturating_sub(rows_after)
         };
-        if aot_composite_idxs.contains(&i) {
-            let parsed = taplo::parser::parse(&frag);
+        if let Some(head) = aot_heads.get(&i) {
+            let parsed = crate::model::toml_parse::parse(&frag);
             if let Some(e) = parsed.errors.first() {
                 return Err(MutateError::Fragment(e.to_string()));
             }
@@ -1247,6 +1339,7 @@ pub(crate) fn move_nodes(
                 &parent,
                 index,
                 &node,
+                head,
                 on_collision,
             )?;
         } else {

@@ -96,11 +96,10 @@ fn deleting_the_last_multiline_element_leaves_no_stray_indent() {
     assert_eq!(delete_elem("a = [\n  1,\n  2,\n]\n", 0), "a = [\n  2,\n]\n");
     assert_eq!(delete_elem("a = [\n  1,\n  2\n]\n", 1), "a = [\n  1\n]\n");
 
-    // The retract stops at anything that still owns the indent: the deleted
-    // element's own EOL comment keeps its column.
+    // The element's own EOL comment goes with it.
     assert_eq!(
         delete_elem("a = [\n  1, # one\n  2, # two\n]\n", 1),
-        "a = [\n  1, # one\n  # two\n]\n"
+        "a = [\n  1, # one\n]\n"
     );
 
     // Single-line arrays and inline tables keep their existing behaviour.

@@ -743,7 +743,7 @@ impl Session {
     /// validate" — which is how a key rename, N sibling nodes and a
     /// Comment↔live conversion all become legal without a new `Mutation`
     /// variant, and how anything illegal is refused by machinery that already
-    /// exists (the backends' atomic commit-on-success, taplo's DOM validate,
+    /// exists (the backends' atomic commit-on-success, TOML's key check,
     /// JSON's duplicate-key scan).
     ///
     /// A rejected buffer reports `core.block.invalid` at `Warn`: the host keeps

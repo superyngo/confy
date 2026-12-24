@@ -72,6 +72,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    decoders + default-style renderers + loss policy
     any_doc.rs     AnyDocument enum: per-format dispatch + detect_format/from_str_as/set_filename (TOML/JSON/YAML)
     cst_doc.rs     CstDocument holding the taplo/rowan tree: from_str (sole headless ctor) / serialize / apply (atomic commit) / set_filename
+    toml_parse.rs  the way in to taplo's parser: also reads the number-like keys (`0.0`) and the
+                   `0E2` it refuses
     cst_project.rs CST → NodeTree projection (comments as real nodes; golden tests)
     cst_edit/      rowan splice helpers, split by Mutation family (Task 15, 2026-08-11 audit
                    remediation) — mod.rs (dispatch + the path→element walk index),
@@ -81,7 +83,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    `[T/D]` table helpers), aot_group.rs (`[[array-of-tables]]` group spans),
                    tree_nav.rs (shared projected-tree/CST-index navigation), escape.rs
                    (basic-string escape helpers), keys.rs (the one place a TOML key is
-                   written, quoting what the parser would refuse), spans.rs (node_text_spans: the byte ranges a
+                   written, quoting what the parser would refuse), check_keys.rs (refuses a
+                   key defined twice, after every edit), spans.rs (node_text_spans: the byte ranges a
                    Node's Block owns — table/AoT member spans, EOL comment and trailing blank
                    run included, a preceding standalone Comment excluded)
     json/
@@ -540,17 +543,15 @@ The maintainer stepped down in Dec 2024
 ([tamasfe/taplo#715](https://github.com/tamasfe/taplo/issues/715)); the repo is stalled but
 not archived, no ownership transfer has happened, and `rowan =0.15.18` is exact-pinned to
 match taplo's internal version. `confy`'s taplo surface is small and measurable —
-`taplo::parser::parse` (49 call sites), `taplo::syntax::*`/`taplo::rowan::*` (29 sites, last measured 2026-09-18), and
-`taplo::dom` (2 sites: `into_dom()` + matching `taplo::dom::Error::ConflictingKeys` in
-`cst_edit/mod.rs`'s `validate_dom`, the TOML backend's post-splice duplicate-key backstop —
-JSON and YAML hand-roll the equivalent in their own `validate_semantics`). None of taplo's
-1,330-line formatter is used, and of its 2,800-line DOM only `Node::validate` is.
+`taplo::parser::parse`, called from `model/toml_parse.rs` (which works around keys and values the
+parser wrongly refuses) and from `cst_edit/keys.rs` (which asks what other taplo-based tools can
+read), and `taplo::syntax::*`/`taplo::rowan::*` (29 sites, last measured 2026-09-18). Neither
+taplo's formatter nor its DOM is used, except by a test that compares `cst_edit/check_keys.rs`,
+the TOML backend's duplicate-key check, with `Node::validate`.
 Vendoring the used surface
 (`parser/mod.rs` + `parser/macros.rs` + `syntax.rs`) is estimated at ~1,240 LOC and would
 also unpin `rowan` and drop `globset`/`schemars`/`arc-swap`/`itertools`/`once_cell` from the
-dependency tree — the one `dom::Node::validate` call would have to be replaced by the
-hand-rolled duplicate-key check the other two backends already have, so it does not widen the
-vendoring scope. Estimate last measured **2026-09-15** (1,241 LOC exact, taplo 0.14.0);
+dependency tree. Estimate last measured **2026-09-15** (1,241 LOC exact, taplo 0.14.0);
 recount before acting on it.
 `tombi`, the community's suggested migration target, is **not** currently a
 usable dependency (its crates.io entry is a reserved placeholder; sub-crates unpublished).

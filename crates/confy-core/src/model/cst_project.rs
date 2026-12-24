@@ -493,7 +493,7 @@ fn key_sign_of(key: &SyntaxNode) -> KeySign {
 /// taplo lexes a quoted key as an `IDENT` whose text *keeps* the quotes, so the
 /// `IDENT` arm must decode too — reading it raw is what used to leak `"a b"`
 /// (quotes included) into `Seg::Key`, corrupting schema lookups and conversion.
-fn key_segments(key: &SyntaxNode) -> Vec<Seg> {
+pub(crate) fn key_segments(key: &SyntaxNode) -> Vec<Seg> {
     key.children_with_tokens()
         .filter_map(|c| match c {
             NodeOrToken::Token(t) => match t.kind() {
@@ -517,7 +517,7 @@ pub(crate) fn decode_key_source(new_key: &str) -> Vec<String> {
     let Ok(key) = crate::model::cst_edit::keys::typed_key(new_key) else {
         return Vec::new();
     };
-    taplo::parser::parse(&format!("{key} = 0\n"))
+    crate::model::toml_parse::parse(&format!("{key} = 0\n"))
         .into_syntax()
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KEY)

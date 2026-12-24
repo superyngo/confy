@@ -93,14 +93,6 @@ fn shape(n: &Node, skip: &dyn Fn(&Node) -> bool, out: &mut String) {
 fn shape_of(doc: &AnyDocument, skip: &dyn Fn(&Node) -> bool) -> String {
     let mut out = String::new();
     shape(&doc.project().root, skip, &mut out);
-    if doc.format() == Toml {
-        // Known: the comments in an array do not stay with their elements (B52).
-        let cut = |l: &str| match l.split_once(' ') {
-            Some((row, _)) => row.to_string(),
-            None => l.to_string(),
-        };
-        out = out.lines().map(cut).collect::<Vec<_>>().join("\n");
-    }
     out
 }
 

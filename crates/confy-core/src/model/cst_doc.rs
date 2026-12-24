@@ -65,7 +65,7 @@ impl ConfigDocument for CstDocument {
         // Mutate a copy and commit only on success (free atomic rollback).
         // `cst_edit::apply` returns the already-normalized immutable tree and its
         // serialization, both produced by the single serialize + re-parse it needs
-        // for its DOM validation — so there is nothing left to recompute here.
+        // for its key check — so there is nothing left to recompute here.
         let (syntax, text) = crate::model::cst_edit::apply(&self.syntax, m)?;
         self.dirty = text != self.original;
         self.syntax = syntax;
@@ -240,7 +240,7 @@ impl ConfigDocument for CstDocument {
     }
 
     fn value_kind(&self, value: &str) -> Result<NodeKind, String> {
-        let parse = taplo::parser::parse(&format!("__k__ = {value}\n"));
+        let parse = crate::model::toml_parse::parse(&format!("__k__ = {value}\n"));
         if let Some(err) = parse.errors.first() {
             return Err(err.to_string());
         }
@@ -280,7 +280,7 @@ impl ConfigDocument for CstDocument {
 /// comment). Returns `(value, Option<comment-with-#>)`; on parse failure or no
 /// comment, `(buffer, None)`.
 pub(crate) fn split_value_comment(buffer: &str) -> (String, Option<String>) {
-    let parse = taplo::parser::parse(&format!("__k__ = {buffer}\n"));
+    let parse = crate::model::toml_parse::parse(&format!("__k__ = {buffer}\n"));
     if !parse.errors.is_empty() {
         return (buffer.to_string(), None);
     }
@@ -303,7 +303,7 @@ pub(crate) fn split_value_comment(buffer: &str) -> (String, Option<String>) {
 /// if it wrote one. Mirrors `cst_edit::replace_delete::replace_value`'s own
 /// extraction, minus the splice — used by `ConfigDocument::fragment_trailing_comment`.
 pub(crate) fn fragment_trailing_comment(fragment: &str) -> Option<String> {
-    let parse = taplo::parser::parse(fragment);
+    let parse = crate::model::toml_parse::parse(fragment);
     if !parse.errors.is_empty() {
         return None;
     }
@@ -331,7 +331,7 @@ impl CstDocument {
                 crate::model::nesting_error(),
             ));
         }
-        let parse = taplo::parser::parse(text);
+        let parse = crate::model::toml_parse::parse(text);
         if let Some(err) = parse.errors.first() {
             return Err(crate::model::document::ParseError::Toml(err.to_string()));
         }
@@ -367,7 +367,7 @@ impl CstDocument {
         if crate::model::bracket_depth_exceeds(s) {
             return Err(MutateError::Fragment(crate::model::nesting_error()));
         }
-        let parse = taplo::parser::parse(s);
+        let parse = crate::model::toml_parse::parse(s);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }

@@ -162,7 +162,7 @@ pub(crate) fn replace_dotted_table(
 ) -> Result<(), MutateError> {
     let members = dotted_member_entries(idx, path);
     let first = members.first().ok_or(MutateError::NotFound)?.clone();
-    let parse = taplo::parser::parse(toml);
+    let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -200,7 +200,7 @@ pub(crate) fn replace_inline_dotted_table(
     let inline_len = inline_ancestor_len(root, path).ok_or(MutateError::NotFound)?;
     let members = inline_member_entries(idx, path);
     let first = members.first().ok_or(MutateError::NotFound)?.clone();
-    let parse = taplo::parser::parse(toml);
+    let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -242,7 +242,7 @@ pub(crate) fn replace_inline_dotted_table(
     }
     let inline_path = &path[..inline_len];
     for (k, etext) in new_entries.iter().enumerate() {
-        let eparse = taplo::parser::parse(etext);
+        let eparse = crate::model::toml_parse::parse(etext);
         if let Some(e) = eparse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }

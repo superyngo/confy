@@ -98,6 +98,27 @@ fn json_delete_takes_the_rows_own_trailing_comment() {
     assert!(!del("c").contains("about c"));
 }
 
+#[test]
+fn json_delete_of_the_last_row_leaves_no_comma() {
+    let del = |src: &str, p: &[Seg]| {
+        let mut d = AnyDocument::from_str_as(src, Json).unwrap();
+        d.apply(Mutation::Delete { path: p.to_vec() }).unwrap()
+    };
+    let src = "{\n  \"a\": 1, // about a\n  // note\n  \"b\": 2 // about b\n}\n";
+    assert_eq!(
+        del(src, &[k("b")]),
+        "{\n  \"a\": 1 // about a\n  // note\n}\n"
+    );
+    let src = "{ \"a\": [1, /* x */ 2] }\n";
+    assert_eq!(
+        del(src, &[k("a"), Seg::Index(2)]),
+        "{ \"a\": [1 /* x */ ] }\n"
+    );
+    // A file that ends its lists with a comma keeps doing so.
+    let src = "{\n  \"a\": 1, // about a\n  \"b\": 2,\n}\n";
+    assert_eq!(del(src, &[k("b")]), "{\n  \"a\": 1, // about a\n}\n");
+}
+
 // ---- random documents, random selections ----
 
 fn random_deletes(format: DocFormat, seed: u64) {

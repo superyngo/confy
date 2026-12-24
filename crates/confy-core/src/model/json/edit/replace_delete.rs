@@ -110,16 +110,21 @@ pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
             let i = children
                 .binary_search_by_key(&at, start_of)
                 .map_err(|_| MutateError::NotFound)?;
-            let (start, end) = if is_comment {
-                comment_span(&children, i)
+            let (start, end, comma) = if is_comment {
+                let (start, end) = comment_span(&children, i);
+                (start, end, None)
             } else {
-                let (start, end) = item_span(&children, i);
-                (start, past_trailing_comment(&children, end))
+                let (start, end, comma) = item_span(&children, i);
+                (start, past_trailing_comment(&children, end), comma)
             };
-            cuts.extend(children.drain(start..end).map(|e| {
+            let mut cut = |e: Element| {
                 let r = e.text_range();
-                (r.start().into(), r.end().into())
-            }));
+                cuts.push((r.start().into(), r.end().into()));
+            };
+            children.drain(start..end).for_each(&mut cut);
+            if let Some(i) = comma {
+                cut(children.remove(i));
+            }
         }
     }
     Ok(crate::model::cuts::apply(&syntax.to_string(), cuts))
@@ -127,8 +132,9 @@ pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
 
 /// The child range a member or array element at `node_idx` occupies: the node, its
 /// comma, and the newline + indent before it. Its trailing comment is not included
-/// (see [`past_trailing_comment`]).
-fn item_span(children: &[Element], node_idx: usize) -> (usize, usize) {
+/// (see [`past_trailing_comment`]). The third value is the comma that ends up
+/// last when a comment, which stays, is between it and the range.
+fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usize>) {
     let n = children.len();
     let mut start = node_idx;
     let mut end = node_idx + 1; // exclusive
@@ -160,7 +166,9 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize) {
     }
 
     // --- Backward scan: if no trailing comma, remove the preceding comma (last item). ---
+    let mut lone_comma = None;
     if !found_trailing_comma {
+        let mut past_comment = false;
         let mut scan_back = start;
         while scan_back > 0 {
             scan_back -= 1;
@@ -169,6 +177,18 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize) {
                     if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE) =>
                 {
                     // keep scanning over whitespace/newlines between node and comma
+                }
+                rowan::NodeOrToken::Token(t)
+                    if matches!(
+                        t.kind(),
+                        SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT
+                    ) =>
+                {
+                    past_comment = true;
+                }
+                rowan::NodeOrToken::Token(t) if past_comment && t.kind() == SyntaxKind::COMMA => {
+                    lone_comma = Some(scan_back);
+                    break;
                 }
                 rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::COMMA => {
                     // Set start to the comma — include it in deletion range.
@@ -203,7 +223,7 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize) {
         }
     }
 
-    (start, end)
+    (start, end, lone_comma)
 }
 
 /// `end`, moved past the `//` comment that follows it on the same line, if any:

@@ -196,7 +196,7 @@ pub(crate) fn rename_key_seg_at_pos(
     let tok_idx = old_tok.index();
 
     // Build replacement tokens from a fresh parse.
-    let nk_root = taplo::parser::parse(&format!("{} = 0\n", typed_key(new_seg)?))
+    let nk_root = crate::model::toml_parse::parse(&format!("{} = 0\n", typed_key(new_seg)?))
         .into_syntax()
         .clone_for_update();
     let mut nk_tokens: Vec<_> = nk_root

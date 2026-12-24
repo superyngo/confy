@@ -313,13 +313,6 @@ fn moved(n: &Node, picked: &[Path], new: &[Row], target: &Target, late: usize) -
     vec![Row::Data(own, rows)]
 }
 
-fn comment_ids(text: &str) -> Vec<usize> {
-    text.lines()
-        .filter_map(|l| l.split_once('#'))
-        .flat_map(|(_, comment)| ids(comment))
-        .collect()
-}
-
 const CASES: usize = 1500;
 
 fn random_moves(format: DocFormat, seed: u64) {
@@ -375,20 +368,7 @@ fn random_moves(format: DocFormat, seed: u64) {
             v.sort_unstable();
             v
         };
-        // A `[[group]]` entry leaving its group is flattened to its members, and
-        // the comments inside it are lost.
-        let flattened: Vec<usize> = picked
-            .iter()
-            .filter(|p| {
-                let holder = tree.node_at(&p[..p.len() - 1]).unwrap();
-                matches!(holder.kind, NodeKind::ArrayOfTables)
-            })
-            .filter(|_| !matches!(dest.kind, NodeKind::ArrayOfTables))
-            .flat_map(|p| comment_ids(&before.serialize_fragment(p)))
-            .collect();
-        let mut want = sorted(&src);
-        want.retain(|id| !flattened.contains(id) || ids(&got).contains(id));
-        assert_eq!(sorted(&got), want, "{context}\n{got}");
+        assert_eq!(sorted(&got), sorted(&src), "{context}\n{got}");
 
         // TOML re-forms what enters or leaves a table (dotted keys, sections,
         // packed entries), so only moves between arrays keep the row's shape.
@@ -462,11 +442,7 @@ fn random_moves(format: DocFormat, seed: u64) {
                 // A comment can belong to the block above it, which then ends
                 // after the comment.
                 Yaml => data(&want, &[]) == data(&have, &[]) && kept(ids(&got)) == kept(ids(&src)),
-                // The comment on an array element's line does not travel with it.
-                Toml => {
-                    let comments = comment_ids(&src);
-                    data(&want, &comments) == data(&have, &comments)
-                }
+                Toml => data(&want, &[]) == data(&have, &[]),
             }
         });
         let want = moved(&tree.root, &picked, &new, &target, 0);

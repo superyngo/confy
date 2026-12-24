@@ -130,7 +130,9 @@ pub(crate) fn prefix_key(key: &SyntaxNode, prefix: &str) -> Result<(), MutateErr
 
 /// The entry `text` (`x = 1`) with `prefix` in front of its key.
 pub(crate) fn prefix_entry_text(prefix: &str, text: &str) -> Result<String, MutateError> {
-    let entry = taplo::parser::parse(text).into_syntax().clone_for_update();
+    let entry = crate::model::toml_parse::parse(text)
+        .into_syntax()
+        .clone_for_update();
     let key = entry
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KEY)

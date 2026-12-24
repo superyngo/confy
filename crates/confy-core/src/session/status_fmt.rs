@@ -243,7 +243,7 @@ pub(crate) fn unique_key(base: &str, existing: &[String]) -> String {
 }
 
 pub(crate) fn project_first_label(fragment: &str) -> Option<String> {
-    let parse = taplo::parser::parse(fragment);
+    let parse = crate::model::toml_parse::parse(fragment);
     if !parse.errors.is_empty() {
         return None;
     }

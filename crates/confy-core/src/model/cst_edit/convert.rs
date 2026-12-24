@@ -207,7 +207,7 @@ pub(crate) fn convert_scalar(
         _ => return Err(MutateError::Unsupported),
     };
     let built = format!("__k__ = {lit}\n");
-    let parse = taplo::parser::parse(&built);
+    let parse = crate::model::toml_parse::parse(&built);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -368,7 +368,7 @@ pub(crate) fn convert_aot_to_array(
     } else {
         format!("{key} = [{}]\n", elems.join(", "))
     };
-    let parse = taplo::parser::parse(&text);
+    let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -444,7 +444,7 @@ pub(crate) fn convert_array_to_aot(
             text.push_str(&format!("{}\n", e.to_string().trim()));
         }
     }
-    let parse = taplo::parser::parse(&text);
+    let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -555,7 +555,7 @@ pub(crate) fn convert_table(
             }
             _ => unreachable!(),
         };
-        let parse = taplo::parser::parse(&text);
+        let parse = crate::model::toml_parse::parse(&text);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }
@@ -729,7 +729,7 @@ pub(crate) fn convert_table(
         }
         _ => unreachable!(),
     };
-    let parse = taplo::parser::parse(&text);
+    let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -744,7 +744,7 @@ pub(crate) fn convert_table(
 
 /// Validate a rebuilt dotted key parses (`k = 0`); returns the key unchanged.
 pub(crate) fn key_text_sanity(key: &str) -> Result<(), MutateError> {
-    let parse = taplo::parser::parse(&format!("{key} = 0\n"));
+    let parse = crate::model::toml_parse::parse(&format!("{key} = 0\n"));
     match parse.errors.first() {
         Some(e) => Err(MutateError::Fragment(e.to_string())),
         None => Ok(()),

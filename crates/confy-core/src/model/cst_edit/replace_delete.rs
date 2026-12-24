@@ -50,7 +50,7 @@ pub(crate) fn section_text(
 /// invalid TOML (the document is left untouched because the caller keeps the old
 /// tree on `Err`).
 pub(crate) fn reparse_document(toml: &str) -> Result<SyntaxNode, MutateError> {
-    let parse = taplo::parser::parse(toml);
+    let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -140,18 +140,20 @@ pub(crate) fn table_member_spans(idx: &CstIndex, path: &[Seg]) -> Vec<MemberSpan
 /// The source text of the strict section starting at `header` (header line up to
 /// the next header of any kind).
 pub(crate) fn section_span_text(tree: &SyntaxNode, header: &SyntaxNode) -> String {
-    let i = header.index();
-    let end = section_end_strict_from(header);
-    // Read the span off the **green** tree. `tree.children_with_tokens()`
-    // materializes a live handle for every ROOT child, and on a mutable tree
-    // under a whole-document index that is quadratic (F10, 2026-09-09) — this
-    // one line was most of a capture-phase `Move` source. The green children
-    // are plain immutable data in the same order, so the slice is identical.
+    root_text(tree, header.index(), section_end_strict_from(header))
+}
+
+/// The source text of the ROOT children `start..end`, read off the **green** tree.
+/// `tree.children_with_tokens()` materializes a live handle for every ROOT child,
+/// and on a mutable tree that is quadratic (F10, 2026-09-09) — it was most of a
+/// capture-phase `Move` source. The green children are plain immutable data in the
+/// same order, so the slice is identical.
+fn root_text(tree: &SyntaxNode, start: usize, end: usize) -> String {
     let green = tree.green();
     green
         .children()
-        .skip(i)
-        .take(end - i)
+        .skip(start)
+        .take(end - start)
         .map(|e| match e {
             NodeOrToken::Node(n) => n.to_string(),
             NodeOrToken::Token(t) => t.text().to_string(),
@@ -306,7 +308,7 @@ pub(crate) fn table_fragment(
     if relative {
         let strip = path.iter().filter(|s| matches!(s, Seg::Key(_))).count() - 1;
         if strip > 0 {
-            let parse = taplo::parser::parse(&text);
+            let parse = crate::model::toml_parse::parse(&text);
             if parse.errors.is_empty() {
                 let f = parse.into_syntax().clone_for_update();
                 strip_section_header_prefix(&f, strip);
@@ -329,7 +331,7 @@ pub(crate) fn replace_table_spans(
     spans: &[MemberSpan],
     toml: &str,
 ) -> Result<(), MutateError> {
-    let parse = taplo::parser::parse(toml);
+    let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -423,7 +425,7 @@ pub(crate) fn replace_value(
         let Some((start, end)) = contiguous_span(&spans) else {
             return replace_table_spans(tree, path, &spans, toml).map(|()| None);
         };
-        let parse = taplo::parser::parse(toml);
+        let parse = crate::model::toml_parse::parse(toml);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }
@@ -438,7 +440,7 @@ pub(crate) fn replace_value(
     // Whole-section replace (`$EDITOR` on a `[table]`): swap the section's elements
     // for the edited fragment.
     if let Target::Header(header) = &target {
-        let parse = taplo::parser::parse(toml);
+        let parse = crate::model::toml_parse::parse(toml);
         if let Some(e) = parse.errors.first() {
             return Err(MutateError::Fragment(e.to_string()));
         }
@@ -464,7 +466,7 @@ pub(crate) fn replace_value(
     };
 
     // The new scalar token from the fragment's first ENTRY's VALUE.
-    let parse = taplo::parser::parse(toml);
+    let parse = crate::model::toml_parse::parse(toml);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -639,7 +641,9 @@ pub(crate) fn edit_comment(tree: &SyntaxNode, path: &[Seg], text: &str) -> Resul
 
     // New COMMENT/NEWLINE elements from parsing the replacement (drop a trailing
     // newline — the block's following newline stays in place).
-    let frag = taplo::parser::parse(text).into_syntax().clone_for_update();
+    let frag = crate::model::toml_parse::parse(text)
+        .into_syntax()
+        .clone_for_update();
     let mut els: Vec<_> = frag.children_with_tokens().collect();
     while matches!(els.last(), Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::NEWLINE) {
         els.pop();
@@ -920,7 +924,8 @@ pub(crate) fn section_end(tree: &SyntaxNode, t_path: &[Seg], header_idx: usize) 
 /// Remove the comma-separated element at child index `vi` from an `ARRAY` or
 /// `INLINE_TABLE`, taking one `,` separator with it (the one after the element, or —
 /// for the last element — the one before) plus the adjacent run of whitespace/
-/// newlines, so `[1, 2, 3]` → `[1, 3]` and `{ x = 1, y = 2 }` → `{ y = 2 }`.
+/// newlines, so `[1, 2, 3]` → `[1, 3]` and `{ x = 1, y = 2 }` → `{ y = 2 }`. The
+/// element's own `#` comment goes too.
 ///
 /// The **last** element of a *trailing-comma* multiline array takes the comma
 /// after it, which leaves that element's own indent stranded in front of the `]`
@@ -935,37 +940,43 @@ pub(crate) fn delete_seq_element(arr: &SyntaxNode, vi: usize) {
 
 /// The child range [`delete_seq_element`] removes.
 fn seq_element_span(els: &[SyntaxElement], vi: usize) -> (usize, usize) {
-    let is_comma = |i: usize| matches!(els.get(i), Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::COMMA);
-    let is_trivia = |i: usize| {
-        matches!(els.get(i), Some(NodeOrToken::Token(t))
-            if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE))
-    };
+    let kind = |i: usize| els.get(i).map(|e| e.kind());
+    let is_trivia =
+        |i: usize| matches!(kind(i), Some(SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE));
+    let comment = trailing_comment_index(els, vi);
     // Comma after the element (skipping trivia)?
     let mut j = vi + 1;
     while is_trivia(j) {
         j += 1;
     }
-    if is_comma(j) {
-        let mut end = j + 1;
+    if kind(j) == Some(SyntaxKind::COMMA) {
+        let mut start = vi;
+        let mut end = comment.map_or(j, |c| c.max(j)) + 1;
+        let shares_line = els[..vi]
+            .iter()
+            .rev()
+            .take_while(|e| e.kind() != SyntaxKind::NEWLINE)
+            .any(|e| e.kind() == SyntaxKind::VALUE);
+        if comment.is_some() && shares_line {
+            // The line stays with the elements ahead of this one.
+            while kind(start - 1) == Some(SyntaxKind::WHITESPACE) {
+                start -= 1;
+            }
+            return (start, end);
+        }
         while is_trivia(end) {
             end += 1;
         }
-        let mut start = vi;
         // Only the very tail: nothing but trivia and the closing bracket left. A
-        // surviving element *or comment* after the cut still owns that indent (the
-        // deleted element's own EOL comment stays on the line and needs it).
+        // surviving element *or comment* after the cut still owns that indent.
         let tail_is_bracket = els[end..].iter().all(|e| {
-            matches!(e, NodeOrToken::Token(t)
-            if matches!(
-                t.kind(),
+            matches!(
+                e.kind(),
                 SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::BRACKET_END
-            ))
+            )
         });
         if tail_is_bracket {
-            while start > 0
-                && matches!(els.get(start - 1), Some(NodeOrToken::Token(t))
-                    if t.kind() == SyntaxKind::WHITESPACE)
-            {
+            while start > 0 && kind(start - 1) == Some(SyntaxKind::WHITESPACE) {
                 start -= 1;
             }
         }
@@ -976,10 +987,38 @@ fn seq_element_span(els: &[SyntaxElement], vi: usize) -> (usize, usize) {
     while start > 0 && is_trivia(start - 1) {
         start -= 1;
     }
-    if start > 0 && is_comma(start - 1) {
+    if start > 0 && kind(start - 1) == Some(SyntaxKind::COMMA) {
         start -= 1;
     }
-    (start, vi + 1)
+    (start, comment.unwrap_or(vi) + 1)
+}
+
+/// The index of the `#` comment on the line of the array element at `vi`, after its
+/// comma or, for the last element, right after it. taplo keeps the comment of a
+/// scalar that has no comma inside the element.
+fn trailing_comment_index(els: &[SyntaxElement], vi: usize) -> Option<usize> {
+    let is_gap = |e: &SyntaxElement| matches!(e.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMA);
+    let next = vi + 1 + els[vi + 1..].iter().position(|e| !is_gap(e))?;
+    (els[next].kind() == SyntaxKind::COMMENT).then_some(next)
+}
+
+/// An array element as source, with its `#` comment.
+pub(crate) fn array_element_text(value: &SyntaxNode) -> String {
+    let text = value.to_string().trim().to_string();
+    let els: Vec<SyntaxElement> = match value.parent() {
+        Some(arr) => arr.children_with_tokens().collect(),
+        None => return text,
+    };
+    let Some(comment) = trailing_comment_index(&els, value.index()) else {
+        return text;
+    };
+    let gap: String = els[value.index() + 1..comment]
+        .iter()
+        .filter(|e| e.kind() == SyntaxKind::WHITESPACE)
+        .map(|e| e.to_string())
+        .collect();
+    let gap = if gap.is_empty() { " " } else { gap.as_str() };
+    format!("{text}{gap}{}", els[comment].to_string().trim_end())
 }
 
 /// Insert a standalone comment line into a *multiline* array at the projected
@@ -1097,7 +1136,7 @@ pub(crate) fn array_make_multiline(arr: &SyntaxNode) -> Result<(), MutateError> 
         s.push_str(",\n");
     }
     s.push(']');
-    let parse = taplo::parser::parse(&format!("x = {s}\n"));
+    let parse = crate::model::toml_parse::parse(&format!("x = {s}\n"));
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Fragment(e.to_string()));
     }
@@ -1133,7 +1172,9 @@ pub(crate) fn comment_line_elements(
         s.push_str(line);
         s.push('\n');
     }
-    let frag = taplo::parser::parse(&s).into_syntax().clone_for_update();
+    let frag = crate::model::toml_parse::parse(&s)
+        .into_syntax()
+        .clone_for_update();
     let els: Vec<_> = frag.children_with_tokens().collect();
     for e in &els {
         e.detach();
@@ -1218,7 +1259,7 @@ pub(crate) fn insert_comment(
     if matches!(parent.kind, NodeKind::Table) && next_is_header(tree, at) {
         frag_text.push('\n');
     }
-    let frag = taplo::parser::parse(&frag_text)
+    let frag = crate::model::toml_parse::parse(&frag_text)
         .into_syntax()
         .clone_for_update();
     let els: Vec<_> = frag.children_with_tokens().collect();
@@ -1260,23 +1301,48 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             if parent.kind() != SyntaxKind::ROOT {
                 return Err(MutateError::Unsupported);
             }
+            // A splice renumbers every live handle under the root.
+            drop(idx);
             comment_out_lines(&parent, entry.index(), entry.index() + 1);
             Ok(())
         }
-        // An array element on its own line inside a multiline array. TOML
-        // allows a comment there, so the gesture applies — the element's line
-        // (value + `,` + any EOL comment) becomes one `#` line.
+        // An element of a multiline array: its lines (with the `,` and the EOL
+        // comment) become `#` lines. Elements it shares a line with move to lines
+        // of their own, or they would be commented out too.
         Target::ArrayElement(value) => {
             let arr = value.parent().ok_or(MutateError::NotFound)?;
             if arr.kind() != SyntaxKind::ARRAY || !arr.text().to_string().contains('\n') {
                 return Err(MutateError::Unsupported);
             }
-            let start: usize = value.text_range().start().into();
-            let end = array_element_line_end(&arr, &value);
             let base: usize = arr.text_range().start().into();
+            let mut start: usize = value.text_range().start().into();
+            let mut end = array_element_line_end(&arr, &value);
             let src = arr.text().to_string();
-            let text = src[start - base..end - base].trim_end().to_string();
-            array_rewrite_span(&arr, start, end, &format!("# {text}"))
+            let line = src[..start - base].rfind('\n').map_or(0, |i| i + 1);
+            let ahead = &src[line..start - base];
+            let indent = match line {
+                0 => "  ",
+                _ => &ahead[..ahead.len() - ahead.trim_start_matches([' ', '\t']).len()],
+            };
+            let newline = if src.contains("\r\n") { "\r\n" } else { "\n" };
+            let mut text = String::new();
+            if ahead != indent && ahead.trim() != "[" {
+                text = format!("{newline}{indent}");
+            }
+            let block = src[start - base..end - base].trim_end();
+            text += &comment_out_element(block, indent);
+            if text.starts_with(newline) {
+                start = base + ahead.trim_end().len() + line;
+            }
+            match src[end - base..].trim_start_matches([' ', '\t']) {
+                "]" => text += newline,
+                rest if rest.starts_with(['\r', '\n']) => {}
+                rest => {
+                    end = base + src.len() - rest.len();
+                    text += &format!("{newline}{indent}");
+                }
+            }
+            array_rewrite_span(&arr, start, end, &text)
         }
         // A comment INSIDE an array: the recovered text is element source, not
         // a document, so it goes back through the array rewrite rather than
@@ -1295,21 +1361,8 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             let parent = first.parent().ok_or(MutateError::NotFound)?;
             let (start, end) = comment_block_range(&parent, &first);
             let els: Vec<_> = parent.children_with_tokens().collect();
-            let mut stripped = String::new();
-            for e in &els[start..end] {
-                if let NodeOrToken::Token(t) = e {
-                    if t.kind() == SyntaxKind::COMMENT {
-                        let s = t.text().trim_start();
-                        let s = s.strip_prefix('#').unwrap_or(s);
-                        let s = s.strip_prefix(' ').unwrap_or(s);
-                        stripped.push_str(s);
-                    } else {
-                        // The file's own line ends and indents.
-                        stripped.push_str(t.text());
-                    }
-                }
-            }
-            let parse = taplo::parser::parse(&stripped);
+            let stripped: String = els[start..end].iter().map(uncommented).collect();
+            let parse = crate::model::toml_parse::parse(&stripped);
             if let Some(e) = parse.errors.first() {
                 return Err(MutateError::Fragment(e.to_string()));
             }
@@ -1363,14 +1416,7 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
 /// line, reparse as COMMENT tokens, and splice them back in place. Shared by
 /// the `Target::Entry` remark arm and `remark_table_spans`.
 fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize) {
-    let els: Vec<_> = tree.children_with_tokens().collect();
-    let raw: String = els[i..end]
-        .iter()
-        .map(|e| match e {
-            NodeOrToken::Node(n) => n.to_string(),
-            NodeOrToken::Token(t) => t.text().to_string(),
-        })
-        .collect();
+    let raw = root_text(tree, i, end);
     let body = raw.strip_suffix('\n').unwrap_or(&raw);
     let commented: String = body
         .split('\n')
@@ -1384,7 +1430,7 @@ fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize) {
         .collect::<Vec<_>>()
         .join("\n");
     let newline = &raw[body.len()..];
-    let frag = taplo::parser::parse(&format!("{commented}{newline}"))
+    let frag = crate::model::toml_parse::parse(&format!("{commented}{newline}"))
         .into_syntax()
         .clone_for_update();
     let new_els: Vec<_> = frag.children_with_tokens().collect();
@@ -1415,7 +1461,7 @@ fn array_rewrite_span(
     text.push_str(new_text);
     text.push_str(&src[e..]);
 
-    let parse = taplo::parser::parse(&format!("__a__ = {text}\n"));
+    let parse = crate::model::toml_parse::parse(&format!("__a__ = {text}\n"));
     if let Some(err) = parse.errors.first() {
         return Err(MutateError::Fragment(err.to_string()));
     }
@@ -1451,39 +1497,43 @@ fn array_element_line_end(arr: &SyntaxNode, value: &SyntaxNode) -> usize {
     end
 }
 
-/// The byte span of the consecutive `#` block starting at `first` inside an
-/// array, plus its recovered live text (each line's `# ` leader stripped,
-/// lines rejoined with the block's own indent). Consecutive comment lines
-/// merge into one projected node, so un-remarking one restores every element
-/// that was remarked into it.
+/// `block`, an array element's lines, as `#` lines: a line indented like the
+/// element keeps that indent in front of the `#`, any other gets it in column 0,
+/// so [`array_comment_block`] gives every line back as it was.
+fn comment_out_element(block: &str, indent: &str) -> String {
+    let lines = block.split('\n').enumerate().map(|(i, l)| {
+        let (lead, rest) = match l.strip_prefix(indent) {
+            Some(rest) if i > 0 => (indent, rest),
+            _ => ("", l),
+        };
+        match rest.trim_end_matches('\r') {
+            "" => format!("{lead}#{rest}"),
+            _ => format!("{lead}# {rest}"),
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The byte span of the `#` block starting at `first` inside an array, plus the
+/// text under its `# ` leaders. The block is one projected node, so un-remarking it
+/// restores every element that was remarked into it.
 fn array_comment_block(arr: &SyntaxNode, first: &SyntaxToken) -> (usize, usize, String) {
     let els: Vec<_> = arr.children_with_tokens().collect();
-    let start: usize = first.text_range().start().into();
-    // The block's own column: the whitespace run immediately before it.
-    let indent = match els.get(first.index().wrapping_sub(1)) {
-        Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::WHITESPACE => t.text().to_string(),
-        _ => String::new(),
-    };
-    let mut end: usize = first.text_range().end().into();
-    let mut lines: Vec<String> = Vec::new();
-    let strip = |t: &SyntaxToken| {
-        let s = t.text().trim_start();
-        let s = s.strip_prefix('#').unwrap_or(s);
-        s.strip_prefix(' ').unwrap_or(s).to_string()
-    };
-    lines.push(strip(first));
-    for e in els.iter().skip(first.index() + 1) {
-        match e {
-            NodeOrToken::Token(t) => match t.kind() {
-                SyntaxKind::COMMENT => {
-                    lines.push(strip(t));
-                    end = t.text_range().end().into();
-                }
-                SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE => {}
-                _ => break,
-            },
-            _ => break,
-        }
+    let (start, end) = comment_block_range_in(&els, first.index());
+    let text = els[start..end].iter().map(uncommented).collect();
+    (
+        els[start].text_range().start().into(),
+        els[end - 1].text_range().end().into(),
+        text,
+    )
+}
+
+/// A comment's text without its `# `; the file's own line ends and indents as is.
+fn uncommented(e: &SyntaxElement) -> String {
+    let text = e.to_string();
+    if e.kind() != SyntaxKind::COMMENT {
+        return text;
     }
-    (start, end, lines.join(&format!("\n{indent}")))
+    let text = text.strip_prefix('#').unwrap_or(&text);
+    text.strip_prefix(' ').unwrap_or(text).to_string()
 }

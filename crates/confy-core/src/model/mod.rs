@@ -12,6 +12,7 @@ pub(crate) mod kind_label;
 pub mod node;
 pub(crate) mod slot;
 pub mod text_range;
+pub(crate) mod toml_parse;
 pub mod value;
 pub mod yaml;
 
