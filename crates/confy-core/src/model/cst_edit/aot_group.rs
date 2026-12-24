@@ -2,11 +2,9 @@
 //! out of `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
 use super::keys::prefix_entry_text;
-use super::move_paste::{ends_in_comment, rewrite_last_key};
-use super::replace_delete::{
-    key_path, path_key_display, section_end_strict_from, table_member_spans, MemberSpan,
-};
-use super::tree_nav::{element_root_index, fragment_key_segs, next_is_header};
+use super::move_paste::{ends_in_comment, joins_a_comment, rewrite_last_key};
+use super::replace_delete::{key_path, path_key_display, table_member_spans, MemberSpan};
+use super::tree_nav::{element_root_index, fragment_key_segs};
 use crate::model::cst_project::{header_path, CstIndex};
 use crate::model::document::{MutateError, OnCollision};
 use crate::model::node::{Node, Seg};
@@ -23,7 +21,7 @@ pub(crate) fn aot_group_span(idx: &CstIndex, path: &[Seg]) -> Option<(usize, usi
 /// The root-child span that `spans` cover without a gap, if they do.
 pub(crate) fn contiguous_span(spans: &[MemberSpan]) -> Option<(usize, usize)> {
     let end = |s: &MemberSpan| match s {
-        MemberSpan::Section(h) => Some(section_end_strict_from(h)),
+        MemberSpan::Section(s) => Some(s.end()),
         MemberSpan::Entry(_) => None,
     };
     let gap = |w: &[MemberSpan]| end(&w[0]) != Some(w[1].start());
@@ -104,7 +102,7 @@ pub(crate) fn aot_group_insert(
         Some(i) => i,
         // Past everything the last entry owns, which can be sections further down.
         None => match table_member_spans(idx, group_path).last() {
-            Some(MemberSpan::Section(h)) => section_end_strict_from(h),
+            Some(MemberSpan::Section(s)) => s.end(),
             _ => return Err(MutateError::Unsupported),
         },
     };
@@ -115,7 +113,7 @@ pub(crate) fn aot_group_insert(
         text += &format!(" {head}");
     }
     text += &format!("\n{body}");
-    if ends_in_comment(&body) && next_is_header(tree, at) {
+    if ends_in_comment(&body) && joins_a_comment(tree, at) {
         text.push('\n');
     }
     let parse = crate::model::toml_parse::parse(&text);
@@ -145,33 +143,6 @@ pub(crate) fn remove_entry_line(frag: &SyntaxNode, entry: &SyntaxNode) {
     frag.splice_children(i..end, Vec::new());
 }
 
-/// End (exclusive ROOT-child index) of the **full extent** of the `[[…]]` entry
-/// starting at the header **node**: its own strict section plus any following
-/// sub-sections under the group path (`[fruit.physical]` after `[[fruit]]`
-/// belongs to that entry), stopping at the group's next `[[…]]` entry or a
-/// foreign header. Walks forward from the header rather than collecting every
-/// ROOT child first — see `replace_delete::section_end_strict_from` for why.
-pub(crate) fn aot_entry_end_from(header: &SyntaxNode, group_path: &[Seg]) -> usize {
-    let mut k = header.index() + 1;
-    let mut sib = header.next_sibling_or_token();
-    while let Some(el) = sib {
-        if let NodeOrToken::Node(n) = &el {
-            if matches!(
-                n.kind(),
-                SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) {
-                let p = header_path(n);
-                if p == group_path || !p.starts_with(group_path) {
-                    return k;
-                }
-            }
-        }
-        k += 1;
-        sib = el.next_sibling_or_token();
-    }
-    k
-}
-
 /// One member event within a `[[…]]` entry's body span: a nested `[table]`
 /// header (path relative to the entry's own group-path ancestor — empty
 /// means "back at the entry's own top level") or a `key = value` entry
@@ -195,9 +166,10 @@ fn walk_aot_entry_body(
     let els: Vec<_> = tree.children_with_tokens().collect();
     let mut events = Vec::new();
     for (nth, span) in table_member_spans(idx, entry_path).iter().enumerate() {
-        let MemberSpan::Section(header) = span else {
+        let MemberSpan::Section(section) = span else {
             continue;
         };
+        let header = &section.header;
         if nth > 0 && idx_target_is_aot(header) {
             return Err(MutateError::Unsupported);
         }
@@ -206,9 +178,10 @@ fn walk_aot_entry_body(
             .find(|c| c.kind() == SyntaxKind::COMMENT)
             .map_or(String::new(), |c| c.to_string().trim_end().to_string());
         let below = header_path(header)[group_keys..].to_vec();
-        events.push(EntryEvent::Header(below, comment));
-        for el in &els[header.index() + 1..section_end_strict_from(header)] {
+        let mut head = Some(EntryEvent::Header(below, comment));
+        for el in &els[section.start()..section.end()] {
             match el {
+                NodeOrToken::Node(n) if n == header => events.extend(head.take()),
                 NodeOrToken::Token(t) if t.kind() == SyntaxKind::COMMENT => {
                     events.push(EntryEvent::Comment(t.text().trim_end().to_string()));
                 }

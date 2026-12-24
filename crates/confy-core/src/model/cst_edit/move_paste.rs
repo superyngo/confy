@@ -13,8 +13,8 @@ use super::keys::{key_path_text, mend_key, prefix_key, quote_key_seg};
 use super::rename::key_seg_token;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
-    array_element_text, delete_many, insert_comment, key_path, path_key_display,
-    section_end_strict_from, section_text, table_fragment, table_member_spans,
+    array_element_text, delete_many, insert_comment, key_path, path_key_display, table_fragment,
+    table_member_spans, touching_comment_start,
 };
 use super::tree_nav::{
     extend_over_newline, fragment_key_segs, inline_raw_member_index, next_is_header, node_at,
@@ -25,7 +25,7 @@ use crate::model::document::{MutateError, OnCollision, Target as InsTarget};
 use crate::model::node::{Format, Node, NodeKind, NodeTree, Seg};
 use crate::model::slot::Slot;
 use std::collections::HashMap;
-use taplo::rowan::NodeOrToken;
+use taplo::rowan::{Direction, NodeOrToken};
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 
 /// Insert a keyed node fragment (`key = val`, `[table]…`) at the projected
@@ -427,6 +427,7 @@ fn insert_with(
         }
     }
 
+    let mut before_first_header = false;
     let at = if implicit_scope_parent && !has_header {
         // Synthesize the table's own `[…]` section at its first definition and
         // put the entry right under the new header.
@@ -444,18 +445,6 @@ fn insert_with(
         let at = parent_spans.first().map(|s| s.start()).unwrap_or(0);
         tree.splice_children(at..at, hdr_els);
         at + n
-    } else if parent_headerless && !has_header && parent_section_members && eff_index >= split {
-        // Mixed table, append: the entry stays with the dotted-member run (after
-        // its last line), never inside a member section.
-        let last = parent_spans
-            .iter()
-            .filter_map(|s| match s {
-                MemberSpan::Entry(e) => Some(e.clone()),
-                MemberSpan::Section(_) => None,
-            })
-            .next_back()
-            .ok_or(MutateError::Unsupported)?;
-        extend_over_newline(tree, last.index() + 1)
     } else {
         let at = resolve_insert_at(
             tree,
@@ -466,11 +455,33 @@ fn insert_with(
                 index: eff_index,
             },
         )?;
-        match own_header(&idx, &target.parent) {
-            // Another table can come before the parent's first sub-table, and a
-            // key put there would be that table's.
-            Some(header) if !has_header && at > section_end_strict_from(&header) => {
+        // The first header below the parent's own keys: past it, a key would be
+        // that table's. Asked of the index, as a scan of the tree is slow
+        // (`table_member_spans`).
+        let own = own_header(&idx, &target.parent);
+        let own_index = own.as_ref().map(|h| h.index());
+        let next = idx.iter().find_map(|(_, t)| match t {
+            Target::Header(h) | Target::AotEntry(h) if own_index < Some(h.index()) => Some(h),
+            _ => None,
+        });
+        let last_dotted = parent_spans.iter().rev().find_map(|s| match s {
+            MemberSpan::Entry(e) => Some(e.index()),
+            MemberSpan::Section(_) => None,
+        });
+        match (next, own) {
+            // Mixed table: the entry stays with the dotted members, never inside a
+            // member section.
+            _ if parent_headerless && !has_header && parent_section_members => {
+                let last = last_dotted.ok_or(MutateError::Unsupported)?;
+                at.min(extend_over_newline(tree, last + 1))
+            }
+            (Some(next), Some(header)) if !has_header && at > next.index() => {
                 own_section_end(tree, &header)
+            }
+            // `a.x = 1` is a table above every header, and `[a.b]` still part of it.
+            (Some(next), None) if !has_header && target.parent.is_empty() && at > next.index() => {
+                before_first_header = true;
+                touching_comment_start(next, |_| true)
             }
             _ => at,
         }
@@ -481,7 +492,8 @@ fn insert_with(
     for e in &els {
         e.detach();
     }
-    if parent_is_table && ends_in_comment(&frag_text) && next_is_header(tree, at) {
+    let holds_below = before_first_header || (parent_is_table && next_is_header(tree, at));
+    if holds_below && ends_in_comment(&frag_text) {
         els.extend(trivia_tokens("\n"));
     }
     tree.splice_children(at..at, els);
@@ -503,6 +515,12 @@ fn comment_in_inline_table() -> MutateError {
 pub(crate) fn ends_in_comment(text: &str) -> bool {
     let last = text.trim_end().lines().last();
     last.is_some_and(|l| l.trim_start().starts_with('#'))
+}
+
+/// Whether a comment written at `at` would join the one there, or a header's.
+pub(crate) fn joins_a_comment(tree: &SyntaxNode, at: usize) -> bool {
+    let next = tree.children_with_tokens().nth(at);
+    next.is_some_and(|e| e.kind() == SyntaxKind::COMMENT) || next_is_header(tree, at)
 }
 
 /// The entries of a fragment without headers, each with the comment lines above
@@ -539,7 +557,7 @@ fn own_header(idx: &CstIndex, path: &[Seg]) -> Option<SyntaxNode> {
 /// The ROOT-child index past the last key of the section `header` opens.
 fn own_section_end(tree: &SyntaxNode, header: &SyntaxNode) -> usize {
     let last = header
-        .siblings(taplo::rowan::Direction::Next)
+        .siblings(Direction::Next)
         .take_while(|n| n == header || n.kind() == SyntaxKind::ENTRY)
         .last()
         .map_or(header.index(), |n| n.index());
@@ -1212,7 +1230,6 @@ pub(crate) fn move_nodes(
                 let strip = dotted_ancestor_prefix_len(&idx, &proj.root, p);
                 frags.push((strip_key_prefix(&n, strip), None));
             }
-            Target::Header(h) => frags.push((section_text(syntax, p, h.index(), false), None)),
             // Moving an array element out: into another array it stays a bare element;
             // into a table/root an inline table `{ k = v, … }` **unpacks** into its
             // member entries (keys preserved, one node each — the per-leaf collision

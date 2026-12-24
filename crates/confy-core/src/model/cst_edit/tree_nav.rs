@@ -206,10 +206,14 @@ pub(crate) fn node_at<'a>(root: &'a Node, path: &[Seg]) -> Option<&'a Node> {
 /// header's *leading* comment rather than as a member of the current scope).
 pub(crate) fn next_is_header(parent: &SyntaxNode, at: usize) -> bool {
     let els: Vec<_> = parent.children_with_tokens().collect();
+    matches!(els.get(at), Some(NodeOrToken::Node(n)) if is_header(n))
+}
+
+/// Whether `n` is a `[table]` or `[[aot]]` header line.
+pub(crate) fn is_header(n: &SyntaxNode) -> bool {
     matches!(
-        els.get(at),
-        Some(NodeOrToken::Node(n))
-            if matches!(n.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER)
+        n.kind(),
+        SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
     )
 }
 

@@ -3,7 +3,7 @@
 //! destination's path nor its index survives the delete as written.
 
 use super::document::Target;
-use super::node::{Node, NodeKind, Path, Seg};
+use super::node::{Format, Node, NodeKind, Path, Seg};
 
 /// One path step that survives a delete: a key as it is, an index as a rank
 /// among the siblings that are not comments (only comments ever merge).
@@ -14,7 +14,7 @@ enum Step {
 
 pub(crate) struct Slot {
     parent: Vec<Step>,
-    /// The first surviving non-comment row at or after the target index.
+    /// The first row at or after the target index once the sources are gone.
     before: Option<Step>,
     /// Surviving comment lines between the target index and `before`.
     comment_lines: usize,
@@ -41,6 +41,35 @@ fn step(siblings: &[Node], at: usize, gone: &impl Fn(&Node) -> bool) -> Step {
                 .count(),
         ),
     }
+}
+
+/// A TOML table that nothing but its members' own lines define: `a.x = 1`, the `p`
+/// of `[p.q]`, a `[[g]]` group. It is where its first member is, and gone with the
+/// last one.
+fn has_no_own_line(n: &Node) -> bool {
+    let shares_start = || {
+        let first = n.children.iter().find(|c| !is_comment(c));
+        first.is_some_and(|c| c.text_range.start == n.text_range.start)
+    };
+    match n.kind {
+        NodeKind::ArrayOfTables => true,
+        NodeKind::Table => matches!(n.format, Format::Dotted | Format::Scope) && shares_start(),
+        _ => false,
+    }
+}
+
+/// Where `n` starts without the rows that are `gone`; `None` when it is gone too.
+fn start_without(n: &Node, gone: &impl Fn(&Node) -> bool) -> Option<usize> {
+    if gone(n) || is_comment(n) {
+        return None;
+    }
+    if !has_no_own_line(n) {
+        return Some(n.text_range.start);
+    }
+    n.children
+        .iter()
+        .filter_map(|c| start_without(c, gone))
+        .min()
 }
 
 fn find(siblings: &[Node], step: &Step) -> Option<usize> {
@@ -76,15 +105,37 @@ impl Slot {
         }
         let rows = &node.children;
         let index = target.index.min(rows.len());
-        let before = (index..rows.len()).find(|&i| !is_comment(&rows[i]) && !gone(&rows[i]));
+        // A row whose first line is a source can end up below the rows after it.
+        let mut before: Option<(usize, usize)> = None;
+        for (i, row) in rows.iter().enumerate().skip(index) {
+            let Some(start) = start_without(row, &gone) else {
+                continue;
+            };
+            if before.is_none_or(|(_, s)| start < s) {
+                before = Some((i, start));
+            }
+            if !has_no_own_line(row) {
+                break;
+            }
+        }
+        // What is above the first entry of a `[[g]]` group is beside the group, so
+        // a comment in it gets there when the entries above it are gone.
+        let comment_lines = rows[index..]
+            .iter()
+            .flat_map(|n| {
+                let inside: &[Node] = match n.kind {
+                    NodeKind::ArrayOfTables => &n.children,
+                    _ => &[],
+                };
+                std::iter::once(n).chain(inside)
+            })
+            .filter(|n| before.is_none_or(|(_, start)| n.text_range.start < start) && !gone(n))
+            .map(lines)
+            .sum();
         Some(Slot {
             parent,
-            comment_lines: rows[index..before.unwrap_or(rows.len())]
-                .iter()
-                .filter(|n| !gone(n))
-                .map(lines)
-                .sum(),
-            before: before.map(|i| step(rows, i, &gone)),
+            comment_lines,
+            before: before.map(|(i, _)| step(rows, i, &gone)),
         })
     }
 

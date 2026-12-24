@@ -45,7 +45,7 @@ use rename::rename;
 pub(crate) use replace_delete::extent_end_offset as trailing_blank_anchor;
 use replace_delete::{
     array_element_text, delete_many, edit_comment, extent_end_offset, insert_comment, remark,
-    reparse_document, replace_value, section_text, set_trailing_comment, table_fragment,
+    reparse_document, replace_value, set_trailing_comment, table_fragment,
 };
 use taplo::syntax::{SyntaxKind, SyntaxNode};
 use tree_nav::node_at;
@@ -230,8 +230,6 @@ pub(crate) fn serialize_fragment_impl(syntax: &SyntaxNode, path: &[Seg], relativ
                 format!("{s}\n")
             }
         }
-        // A table: the section's source text (header + its lines).
-        Target::Header(h) => section_text(syntax, path, h.index(), false),
         // Relative (clipboard) capture splits the entry into its member
         // fragments (sub-sections flattened to dotted entries) — pasted out of
         // its array it becomes member nodes, like an inline-table element. A
@@ -250,8 +248,9 @@ pub(crate) fn serialize_fragment_impl(syntax: &SyntaxNode, path: &[Seg], relativ
                 }
             }
         }
-        // The whole `[[x]]` group: all of its entries, in order.
-        Target::AotGroup => {
+        // The whole `[[x]]` group: all of its entries, in order. (A `[table]` was
+        // answered above.)
+        Target::AotGroup | Target::Header(_) => {
             table_fragment(syntax, &idx, &proj.root, path, relative).unwrap_or_default()
         }
         Target::Comment(_) => String::new(),

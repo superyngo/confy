@@ -8,9 +8,7 @@
 //! exactly the extent a delete would — plus that extent's trailing blank run,
 //! which the shared anchor deliberately stops in front of.
 
-use super::replace_delete::{
-    extent_end_offset, section_end_strict_from, table_member_spans, MemberSpan,
-};
+use super::replace_delete::{extent_end_offset, table_member_spans, MemberSpan};
 use crate::model::blank_lines;
 use crate::model::cst_project::{walk, Target};
 use crate::model::node::Seg;
@@ -67,13 +65,9 @@ fn member_spans(
                 let end = blank_lines::line_boundary_at(full, usize::from(n.text_range().end()));
                 (start, end)
             }
-            // One `[…]` run: header line through the next header of any kind,
-            // so a parent and its sub-sections arrive as adjacent pieces and
-            // `merge` folds them together.
-            MemberSpan::Section(h) => (
-                usize::from(h.text_range().start()),
-                idx_to_offset(section_end_strict_from(h)),
-            ),
+            // One `[…]` run. A parent and its sub-sections arrive as adjacent
+            // pieces, so `merge` folds them together.
+            MemberSpan::Section(s) => (idx_to_offset(s.start()), idx_to_offset(s.end())),
         })
         .collect()
 }

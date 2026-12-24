@@ -1,11 +1,14 @@
 //! TOML comments and the rows they belong to: moving, deleting and commenting out.
 
 use confy_core::model::any_doc::AnyDocument;
-use confy_core::model::document::{ConfigDocument, DocFormat, Mutation, OnCollision, Target};
+use confy_core::model::document::{
+    ConfigDocument, DocFormat, KindTarget, Mutation, OnCollision, Target,
+};
 use confy_core::model::node::{Node, NodeKind, Path, Seg};
 
 mod common;
-use common::Gen;
+use common::{Gen, Rng};
+use std::collections::HashMap;
 
 fn path(p: &str) -> Path {
     let seg = |s: &str| match s.parse() {
@@ -290,5 +293,434 @@ fn a_new_last_element_leaves_the_comment_above_it() {
     assert_eq!(
         add("a = [1, # one\n]\n", "9 # n"),
         "a = [1, # one\n  9, # n\n]\n"
+    );
+}
+
+fn insert(src: &str, parent: &str, index: usize, text: &str) -> Result<String, String> {
+    let m = Mutation::Insert {
+        target: Target {
+            parent: path(parent),
+            index,
+        },
+        fragment: text.into(),
+        on_collision: OnCollision::Cancel,
+        suggested_key: None,
+    };
+    apply(src, m)
+}
+
+const TWO: &str = "[a]\nx = 1\n# about b\n[b]\ny = 2\n";
+
+#[test]
+fn a_comment_touching_the_next_header_is_not_the_sections_own() {
+    let rest = "# about b\n[b]\ny = 2\n";
+    assert_eq!(delete(TWO, "a"), rest);
+    let spaced = "[a]\nx = 1\n# last\n\n  # about b\n  # more\n  [b]\n";
+    assert_eq!(delete(spaced, "a"), "  # about b\n  # more\n  [b]\n");
+    assert_eq!(
+        delete("[a]\r\nx = 1\r\n# b\r\n[b]\r\n", "a"),
+        "# b\r\n[b]\r\n"
+    );
+    assert_eq!(
+        move_to(TWO, "a", "", 9).unwrap(),
+        format!("{rest}[a]\nx = 1\n")
+    );
+    let doc = AnyDocument::from_str_as(TWO, DocFormat::Toml).unwrap();
+    assert_eq!(doc.serialize_fragment_relative(&path("a")), "[a]\nx = 1\n");
+    assert_eq!(doc.node_text_spans(&path("a")), [(0, 10)]);
+    let m = Mutation::SetTrailingBlankLines {
+        path: path("a"),
+        n: 1,
+    };
+    assert_eq!(apply(TWO, m).unwrap(), format!("[a]\nx = 1\n\n{rest}"));
+    let m = Mutation::Replace {
+        path: path("a"),
+        fragment: "[a]\nx = 9\n".into(),
+    };
+    assert_eq!(apply(TWO, m).unwrap(), TWO.replace("x = 1", "x = 9"));
+    let inline = |src: &str, at: &str, to| {
+        let m = Mutation::ConvertKind {
+            path: path(at),
+            target: to,
+        };
+        apply(src, m).unwrap()
+    };
+    assert_eq!(
+        inline(TWO, "a", KindTarget::TableInline),
+        format!("a = {{ x = 1 }}\n{rest}")
+    );
+    assert_eq!(
+        inline(&TWO.replace("[a]", "[[a]]"), "a", KindTarget::ArrayInline),
+        format!("a = [{{ x = 1 }}]\n{rest}")
+    );
+}
+
+#[test]
+fn a_commented_out_section_stays_apart_from_the_comment_below() {
+    let off = remark(TWO, "a");
+    assert_eq!(off, "# [a]\n# x = 1\n\n# about b\n[b]\ny = 2\n");
+    assert_eq!(remark(&off, "0"), TWO.replace("1\n", "1\n\n"));
+    let spaced = TWO.replace("1\n", "1\n\n\n").replace('\n', "\r\n");
+    let off = remark(&spaced, "a");
+    assert_eq!(remark(&off, "0"), spaced);
+}
+
+#[test]
+fn a_comment_shown_under_a_section_goes_with_it() {
+    let sub = "[a]\nx = 1\n# about s\n[a.s]\ny = 1\n# about b\n[b]\n";
+    assert_eq!(delete(sub, "a"), "# about b\n[b]\n");
+    let apart = "[a]\nx = 1\n[b]\nz = 1\n# about s\n[a.s]\ny = 1\n";
+    assert_eq!(delete(apart, "a"), "[b]\nz = 1\n");
+    assert_eq!(delete(apart, "b"), apart.replace("[b]\nz = 1\n", ""));
+    assert_eq!(
+        move_to(apart, "a", "b", 9).unwrap(),
+        "[b]\nz = 1\n[b.a]\nx = 1\n# about s\n[b.a.s]\ny = 1\n"
+    );
+    assert_eq!(delete("a.x = 1\n# about b\n[a.b]\n[t]\n", "a"), "[t]\n");
+}
+
+#[test]
+fn a_group_entry_leaves_the_comment_about_the_next_one() {
+    let src = "[[g]]\nx = 1\n# about 2\n[[g]]\nx = 2\n# about t\n[t]\n";
+    assert_eq!(
+        delete(src, "g/0"),
+        "# about 2\n[[g]]\nx = 2\n# about t\n[t]\n"
+    );
+    assert_eq!(delete(src, "g"), "# about t\n[t]\n");
+    assert_eq!(
+        move_to(src, "g/0", "g", 9).unwrap(),
+        "# about 2\n[[g]]\nx = 2\n[[g]]\nx = 1\n# about t\n[t]\n"
+    );
+    let last = src.replace("x = 1\n", "x = 1\n# last\n\n");
+    assert!(move_to(&last, "g/0", "g", 9)
+        .unwrap()
+        .ends_with("x = 1\n# last\n\n# about t\n[t]\n"));
+}
+
+/// A `[[g]]` group, `a.x = 1` and the `p` of `[p.q]` are gone with their last row.
+#[test]
+fn a_row_moves_out_to_just_before_its_own_table() {
+    for (src, from, index, want) in [
+        ("[[g]]\nx = 1\n[t]\n", "g/0", 0, "x = 1\n[t]\n"),
+        ("[[g]]\nx = 1\n[t]\n", "g/0", 1, "x = 1\n[t]\n"),
+        ("k = 1\na.x = 1\nm = 2\n", "a/x", 1, "k = 1\nx = 1\nm = 2\n"),
+        ("a.x = 1\n[t]\n", "a/x", 0, "x = 1\n[t]\n"),
+        ("[p.q]\n[t]\n", "p/q", 0, "[q]\n[t]\n"),
+        (
+            "a.x = 1\nk = 1\na.y = 2\n",
+            "a/x",
+            0,
+            "x = 1\nk = 1\na.y = 2\n",
+        ),
+        (
+            "a.x = 1\na.y = 2\nk = 1\n",
+            "a/x",
+            0,
+            "x = 1\na.y = 2\nk = 1\n",
+        ),
+        ("# c\n[[g]]\nx = 1\n[t]\n", "g/0", 0, "x = 1\n# c\n[t]\n"),
+        ("# c\n[[g]]\nx = 1\n[t]\n", "g/0", 1, "# c\nx = 1\n[t]\n"),
+        (
+            "[[g]]\nx = 1\n# 2\n[[g]]\n",
+            "g/0",
+            0,
+            "x = 1\n# 2\n[[g]]\n",
+        ),
+    ] {
+        assert_eq!(move_to(src, from, "", index).as_deref(), Ok(want), "{src}");
+    }
+    assert!(move_to("[[g]]\nx = 1\n[t]\n", "g/0", "", 2).is_err());
+}
+
+#[test]
+fn a_key_never_lands_in_a_section_of_a_dotted_table() {
+    let src = "a.x = 1\n# about b\n[a.b]\ny = 2\n[t]\nz = 2\n";
+    let put = |new: &str| src.replace("# about b", &format!("{new}# about b"));
+    assert_eq!(insert(src, "", 1, "n = 1").unwrap(), put("n = 1\n"));
+    assert_eq!(insert(src, "", 1, "y = 1").unwrap(), put("y = 1\n"));
+    assert_eq!(
+        insert(src, "", 1, "n = 1\no = 1").unwrap(),
+        put("n = 1\no = 1\n")
+    );
+    assert_eq!(
+        insert(src, "", 1, "n = 1\n# n").unwrap(),
+        put("n = 1\n# n\n\n")
+    );
+    assert_eq!(
+        move_to(src, "t/z", "", 1).unwrap(),
+        put("z = 2\n").replace("[t]\nz = 2\n", "[t]\n")
+    );
+    assert!(insert(src, "", 2, "n = 1").is_err());
+    // Into the dotted table itself, before its comment.
+    let src = "d.x = 1\n[b]\n# about e\n[d.e]\n";
+    assert_eq!(
+        insert(src, "d", 1, "n = 1").unwrap(),
+        "d.x = 1\nd.n = 1\n[b]\n# about e\n[d.e]\n"
+    );
+}
+
+/// A document with a number for every value and comment, so each is one of a kind.
+fn random_document(rng: &mut Rng) -> String {
+    let mut n = 0;
+    let mut next = || {
+        n += 1;
+        n
+    };
+    let mut out = String::new();
+    let filler = |rng: &mut Rng, out: &mut String, n: &mut dyn FnMut() -> usize| {
+        for _ in 0..rng.below(3) {
+            match rng.below(4) {
+                0 => out.push('\n'),
+                1 => *out += &format!("# c{}\n\n", n()),
+                _ => *out += &format!("# c{}\n", n()),
+            }
+        }
+    };
+    let dotted = rng.below(2) == 0;
+    for _ in 0..rng.below(4) {
+        filler(rng, &mut out, &mut next);
+        let v = next();
+        match rng.below(2) {
+            0 if dotted => out += &format!("d.k{v} = {v}\n"),
+            _ => out += &format!("k{v} = {v}\n"),
+        }
+    }
+    let mut used = Vec::new();
+    for _ in 0..2 + rng.below(5) {
+        let header = [
+            "[a]", "[a.s]", "[b]", "[p.q]", "[[g]]", "[g.s]", "[d.e]", "[[a.h]]",
+        ][rng.below(8)];
+        if used.contains(&header) && !header.starts_with("[[") {
+            continue;
+        }
+        // A header below its own sub-tables is a case of its own (backlog).
+        if header == "[a]" && used.iter().any(|h| h.contains("a.")) {
+            continue;
+        }
+        used.push(header);
+        filler(rng, &mut out, &mut next);
+        out += &format!("{header}\n");
+        for _ in 0..rng.below(3) {
+            filler(rng, &mut out, &mut next);
+            let v = next();
+            out += &format!("k{v} = {v}\n");
+        }
+    }
+    filler(rng, &mut out, &mut next);
+    out
+}
+
+fn keys(path: &[Seg]) -> Vec<String> {
+    path.iter()
+        .filter_map(|s| match s {
+            Seg::Key(k) => Some(k.clone()),
+            Seg::Index(_) => None,
+        })
+        .collect()
+}
+
+/// The keys above every value and comment line, by its text.
+fn owners(root: &Node) -> HashMap<String, Vec<String>> {
+    fn walk(n: &Node, out: &mut HashMap<String, Vec<String>>) {
+        for c in &n.children {
+            let lines: Vec<String> = match (&c.kind, &c.value) {
+                (NodeKind::Comment(t), _) => t
+                    .lines()
+                    .filter(|l| l.contains(|c: char| c.is_ascii_digit()))
+                    .map(str::to_string)
+                    .collect(),
+                (NodeKind::Scalar(_), Some(v)) => vec![format!("={v}")],
+                _ => vec![],
+            };
+            for line in lines {
+                assert!(
+                    out.insert(line.clone(), keys(&n.path)).is_none(),
+                    "twice: {line}"
+                );
+            }
+            walk(c, out);
+        }
+    }
+    let mut out = HashMap::new();
+    walk(root, &mut out);
+    out
+}
+
+fn all_rows<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+    for c in &n.children {
+        out.push(c);
+        all_rows(c, out);
+    }
+}
+
+/// Every comment line that touches a header from above, with that header's line and
+/// its offset.
+fn above_headers(src: &str) -> HashMap<&str, (&str, usize)> {
+    let mut out = HashMap::new();
+    let mut block = Vec::new();
+    let mut at = 0;
+    for line in src.split_inclusive('\n') {
+        let text = line.trim_end();
+        match text.chars().next() {
+            Some('#') => block.push(text),
+            Some('[') => out.extend(block.drain(..).map(|c| (c, (text, at)))),
+            _ => block.clear(),
+        }
+        at += line.len();
+    }
+    out
+}
+
+#[test]
+fn rows_outside_an_edit_keep_their_value_and_owner() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut done = [0usize; 5];
+    let mut failures = Vec::new();
+    for _ in 0..4_000 {
+        let src = random_document(&mut rng);
+        let Ok(doc) = AnyDocument::from_str_as(&src, DocFormat::Toml) else {
+            continue;
+        };
+        let tree = doc.project();
+        let mut rows = Vec::new();
+        all_rows(&tree.root, &mut rows);
+        if rows.is_empty() {
+            continue;
+        }
+        let picked = rows[rng.below(rows.len())];
+        let path = picked.path.clone();
+        let mut parents: Vec<Path> = vec![vec![]];
+        parents.extend(
+            rows.iter()
+                .filter(|r| matches!(r.kind, NodeKind::Table | NodeKind::ArrayOfTables))
+                .map(|r| r.path.clone()),
+        );
+        let to = parents[rng.below(parents.len())].clone();
+        let kind = rng.below(5);
+        let m = match kind {
+            0 => Mutation::Delete { path: path.clone() },
+            1 => Mutation::Move {
+                sources: vec![path.clone()],
+                target: Target {
+                    parent: to.clone(),
+                    index: rng.below(6),
+                },
+                on_collision: OnCollision::Cancel,
+            },
+            2 => Mutation::Remark { path: path.clone() },
+            3 => Mutation::SetTrailingBlankLines {
+                path: path.clone(),
+                n: rng.below(3),
+            },
+            _ => Mutation::Insert {
+                target: Target {
+                    parent: to.clone(),
+                    index: rng.below(6),
+                },
+                fragment: "new = 999".into(),
+                on_collision: OnCollision::Cancel,
+                suggested_key: None,
+            },
+        };
+        let mut before = owners(&tree.root);
+        let mut inside = HashMap::new();
+        if kind < 3 {
+            let wrapped = Node {
+                children: vec![picked.clone()],
+                path: path[..path.len() - 1].to_vec(),
+                ..tree.root.clone()
+            };
+            inside = owners(&wrapped);
+            before.retain(|line, _| !inside.contains_key(line));
+        }
+        let mut doc = AnyDocument::from_str_as(&src, DocFormat::Toml).unwrap();
+        let what = format!("{m:?}");
+        if doc.apply(m.clone()).is_err() {
+            assert_eq!(doc.serialize(), src);
+            continue;
+        }
+        done[kind] += 1;
+        let out = doc.serialize();
+        let after = owners(
+            &AnyDocument::from_str_as(&out, DocFormat::Toml)
+                .unwrap()
+                .project()
+                .root,
+        );
+        let edited: Vec<usize> = match kind {
+            0..3 => {
+                let mut nodes = vec![picked];
+                all_rows(picked, &mut nodes);
+                nodes.iter().map(|n| n.text_range.start).collect()
+            }
+            _ => vec![],
+        };
+        // Put right below a comment, a row takes that comment from the header.
+        let below_comment = (kind == 3 && matches!(picked.kind, NodeKind::Comment(_))) || {
+            let index = match &m {
+                Mutation::Move { target, .. } | Mutation::Insert { target, .. } => target.index,
+                _ => 0,
+            };
+            let parent = rows.iter().find(|r| r.path == to).map_or(&tree.root, |r| r);
+            let rows = &parent.children;
+            let table = rows
+                .iter()
+                .position(|r| matches!(r.kind, NodeKind::Table | NodeKind::ArrayOfTables));
+            [
+                Some(index.min(rows.len())),
+                table.filter(|_| !to.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|i| i > 0 && matches!(rows[i - 1].kind, NodeKind::Comment(_)))
+        };
+        // Without the row between them, two comments are one block.
+        let (above, below) = src.split_at(picked.text_range.start);
+        let joined = above.lines().last().is_some_and(|l| l.starts_with('#'))
+            && below.lines().nth(1).is_some_and(|l| l.starts_with('#'));
+        let touching = above_headers(&src);
+        let touching_after = above_headers(&out);
+        for (line, was) in &before {
+            let mut kept = after.contains_key(line);
+            if line.starts_with('=') {
+                kept = after.get(line) == Some(was);
+            } else if let Some((header, at)) = touching.get(line.as_str()) {
+                if !edited.contains(at) && !below_comment && !joined {
+                    kept = touching_after
+                        .get(line.as_str())
+                        .is_some_and(|(h, _)| h == header);
+                }
+            }
+            if !kept {
+                failures.push(format!(
+                    "{what}\n{line} was in {was:?}, now {:?}\n{src}----\n{out}",
+                    after.get(line)
+                ));
+            }
+        }
+        if kind == 1 {
+            for line in inside.keys().filter(|l| !after.contains_key(*l)) {
+                failures.push(format!("{what}\n{line} lost\n{src}----\n{out}"));
+            }
+        }
+        if kind == 4
+            && after.get("=999") != Some(&keys(&to))
+            && !matches!(
+                rows.iter().find(|r| r.path == to).map(|r| &r.kind),
+                Some(NodeKind::ArrayOfTables)
+            )
+        {
+            failures.push(format!(
+                "{what}\nnew key in {:?}\n{src}----\n{out}",
+                after.get("=999")
+            ));
+        }
+    }
+    assert!(done.iter().all(|n| *n > 300), "{done:?}");
+    failures.sort_by_key(String::len);
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures[..failures.len().min(12)].join("\n=========\n")
     );
 }

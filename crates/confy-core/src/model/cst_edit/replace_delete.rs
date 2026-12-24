@@ -2,7 +2,7 @@
 //! the table/section/member-span machinery they share — split out of
 //! `cst_edit.rs` (Task 15, 2026-08-11 audit remediation).
 
-use super::aot_group::{aot_entry_end_from, contiguous_span};
+use super::aot_group::contiguous_span;
 use super::convert::struct_node;
 use super::dotted_table::{
     dotted_ancestor_prefix_len, dotted_member_entries, inline_ancestor_len, inline_member_entries,
@@ -12,39 +12,16 @@ use super::keys::{key_path_text, mend_key};
 use super::move_paste::trivia_tokens;
 use super::rename::is_key_seg;
 use super::tree_nav::{
-    comment_block_range, comment_block_range_in, extend_over_newline_in, is_scalar_kind,
+    comment_block_range, comment_block_range_in, extend_over_newline_in, is_header, is_scalar_kind,
     next_is_header, node_at, resolve_insert_at, retract_over_line_indent,
 };
 
 use crate::model::cst_project::{header_path, walk, CstIndex, Target};
 use crate::model::document::{MutateError, Target as InsTarget};
 use crate::model::node::{Node, NodeKind, Seg};
+use std::collections::HashSet;
 use taplo::rowan::NodeOrToken;
 use taplo::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
-
-/// The source text of a `[table]` / `[[aot]]` section starting at `header_idx`,
-/// trimmed of a leading blank separator.
-pub(crate) fn section_text(
-    syntax: &SyntaxNode,
-    t_path: &[Seg],
-    header_idx: usize,
-    strict: bool,
-) -> String {
-    let end = if strict {
-        section_end_strict(syntax, header_idx)
-    } else {
-        section_end(syntax, t_path, header_idx)
-    };
-    let els: Vec<_> = syntax.children_with_tokens().collect();
-    let mut s = String::new();
-    for el in &els[header_idx..end] {
-        match el {
-            NodeOrToken::Node(n) => s.push_str(&n.to_string()),
-            NodeOrToken::Token(t) => s.push_str(t.text()),
-        }
-    }
-    s
-}
 
 /// Empty-path `Replace`: reparse the edited text as a whole new document, rejecting
 /// invalid TOML (the document is left untouched because the caller keeps the old
@@ -75,15 +52,48 @@ pub(crate) fn detach_entry_line(entry: &SyntaxNode) {
 pub(crate) enum MemberSpan {
     /// A flat-ROOT dotted member entry (one line).
     Entry(SyntaxNode),
-    /// The header of a member section, covering header..next header (strict).
-    Section(SyntaxNode),
+    /// A member section: its header line up to the next header, without a comment
+    /// that touches that next header (the projection does not put it here). The
+    /// one touching its own header is included when it is under the table.
+    Section(SectionSpan),
+}
+
+/// Lengths, not indexes, so a span stays right after a splice elsewhere.
+pub(crate) struct SectionSpan {
+    pub(crate) header: SyntaxNode,
+    /// ROOT children of the comment above the header.
+    lead: usize,
+    /// ROOT children from the header to the end.
+    len: usize,
 }
 
 impl MemberSpan {
     pub(crate) fn start(&self) -> usize {
         match self {
-            MemberSpan::Entry(n) | MemberSpan::Section(n) => n.index(),
+            MemberSpan::Entry(n) => n.index(),
+            MemberSpan::Section(s) => s.start(),
         }
+    }
+}
+
+impl SectionSpan {
+    /// `owned` holds the ROOT-child indexes of the table's own comments.
+    fn new(header: &SyntaxNode, owned: &HashSet<usize>) -> Self {
+        let at = header.index();
+        let start = touching_comment_start(header, |c| owned.contains(&c));
+        SectionSpan {
+            header: header.clone(),
+            lead: at - start,
+            len: section_end(header) - at,
+        }
+    }
+
+    pub(crate) fn start(&self) -> usize {
+        self.header.index() - self.lead
+    }
+
+    pub(crate) fn end(&self) -> usize {
+        self.header.index() + self.len
     }
 }
 
@@ -106,16 +116,23 @@ pub(crate) fn table_member_spans(idx: &CstIndex, path: &[Seg]) -> Vec<MemberSpan
     // capture phase, once per `delete`, and once per `insert`. The index
     // already holds every header's live node keyed by its projected path, so
     // asking it costs a `Vec` filter and materializes nothing.
-    let mut spans: Vec<MemberSpan> = idx
-        .iter()
-        .filter_map(|(p, t)| match t {
-            Target::Header(h) | Target::AotEntry(h)
-                if p.len() >= path.len() && p[..path.len()] == *path =>
+    let mut headers: Vec<&SyntaxNode> = Vec::new();
+    let mut comments: HashSet<usize> = HashSet::new();
+    for (p, t) in idx {
+        match t {
+            Target::Header(h) | Target::AotEntry(h) if p.starts_with(path) => headers.push(h),
+            Target::Comment(c)
+                if p.starts_with(path)
+                    && c.parent().is_some_and(|n| n.kind() == SyntaxKind::ROOT) =>
             {
-                Some(MemberSpan::Section(h.clone()))
+                comments.insert(c.index());
             }
-            _ => None,
-        })
+            _ => {}
+        }
+    }
+    let mut spans: Vec<MemberSpan> = headers
+        .into_iter()
+        .map(|h| MemberSpan::Section(SectionSpan::new(h, &comments)))
         .collect();
     spans.sort_by_key(|s| s.start());
     // A flat dotted member entry joins the set unless a member section already
@@ -123,7 +140,7 @@ pub(crate) fn table_member_spans(idx: &CstIndex, path: &[Seg]) -> Vec<MemberSpan
     let sec_ranges: Vec<(usize, usize)> = spans
         .iter()
         .map(|s| match s {
-            MemberSpan::Section(h) => (h.index(), section_end_strict_from(h)),
+            MemberSpan::Section(s) => (s.start(), s.end()),
             MemberSpan::Entry(_) => unreachable!(),
         })
         .collect();
@@ -135,12 +152,6 @@ pub(crate) fn table_member_spans(idx: &CstIndex, path: &[Seg]) -> Vec<MemberSpan
     }
     spans.sort_by_key(|s| s.start());
     spans
-}
-
-/// The source text of the strict section starting at `header` (header line up to
-/// the next header of any kind).
-pub(crate) fn section_span_text(tree: &SyntaxNode, header: &SyntaxNode) -> String {
-    root_text(tree, header.index(), section_end_strict_from(header))
 }
 
 /// The source text of the ROOT children `start..end`, read off the **green** tree.
@@ -302,7 +313,7 @@ pub(crate) fn table_fragment(
                 };
                 text.push_str(&ensure_nl(strip_key_prefix(e, strip)));
             }
-            MemberSpan::Section(h) => text.push_str(&section_span_text(tree, h)),
+            MemberSpan::Section(s) => text.push_str(&root_text(tree, s.start(), s.end())),
         }
     }
     if relative {
@@ -365,7 +376,7 @@ pub(crate) fn replace_table_spans(
     let anchor = spans
         .iter()
         .find_map(|s| match s {
-            MemberSpan::Section(h) => Some(h.clone()),
+            MemberSpan::Section(s) => Some(s),
             MemberSpan::Entry(_) => None,
         })
         .ok_or(MutateError::NotFound)?;
@@ -374,10 +385,8 @@ pub(crate) fn replace_table_spans(
     for s in spans.iter().rev() {
         match s {
             MemberSpan::Entry(e) => detach_entry_line(e),
-            MemberSpan::Section(h) if *h != anchor => {
-                let i = h.index();
-                let end = section_end_strict_from(h);
-                tree.splice_children(i..end, vec![]);
+            MemberSpan::Section(s) if s.header != anchor.header => {
+                tree.splice_children(s.start()..s.end(), vec![]);
             }
             MemberSpan::Section(_) => {}
         }
@@ -386,9 +395,7 @@ pub(crate) fn replace_table_spans(
     for e in &els {
         e.detach();
     }
-    let i = anchor.index();
-    let end = section_end_strict_from(&anchor);
-    tree.splice_children(i..end, els);
+    tree.splice_children(anchor.start()..anchor.end(), els);
     Ok(())
 }
 
@@ -437,24 +444,6 @@ pub(crate) fn replace_value(
         tree.splice_children(start..end, els);
         return Ok(None);
     }
-    // Whole-section replace (`$EDITOR` on a `[table]`): swap the section's elements
-    // for the edited fragment.
-    if let Target::Header(header) = &target {
-        let parse = crate::model::toml_parse::parse(toml);
-        if let Some(e) = parse.errors.first() {
-            return Err(MutateError::Fragment(e.to_string()));
-        }
-        let frag = parse.into_syntax().clone_for_update();
-        let els: Vec<_> = frag.children_with_tokens().collect();
-        for e in &els {
-            e.detach();
-        }
-        let i = header.index();
-        let end = section_end_from(header, path);
-        tree.splice_children(i..end, els);
-        return Ok(None);
-    }
-
     let is_keyed_entry = matches!(target, Target::Entry(_));
     let value = match target {
         Target::Entry(entry) => entry
@@ -686,7 +675,7 @@ pub(crate) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
                     MemberSpan::Entry(e) => {
                         (e.index(), extend_over_newline_in(&root, e.index() + 1))
                     }
-                    MemberSpan::Section(h) => (h.index(), section_end_strict_from(h)),
+                    MemberSpan::Section(s) => (s.start(), s.end()),
                 }));
                 continue;
             }
@@ -770,47 +759,19 @@ fn comment_lines(els: &[SyntaxElement], first: usize) -> (usize, usize) {
     )
 }
 
-/// Like [`section_end`] but stops at the *next header of any kind* — used for a
-/// single array-of-tables entry, where the following `[[x]]` is a separate entry.
-pub(crate) fn section_end_strict(tree: &SyntaxNode, header_idx: usize) -> usize {
-    let els: Vec<_> = tree.children_with_tokens().collect();
-    for (k, el) in els.iter().enumerate().skip(header_idx + 1) {
-        if let NodeOrToken::Node(n) = el {
-            if matches!(
-                n.kind(),
-                SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) {
-                return k;
-            }
-        }
-    }
-    els.len()
-}
-
-/// [`section_end_strict`] starting from the header **node**.
+/// The end (exclusive ROOT-child index) of the section `header` opens: the next
+/// header of any kind, or the comment that touches it.
 ///
-/// The index-based form collects *every* ROOT child into a `Vec` — building a
-/// rowan cursor for each — just to scan forward from one header. That made a
-/// single-section Move O(document) per member: profiling a 400-section Move put
-/// 38% of the whole mutation in this one function. Walking `next_sibling_or_token`
-/// from the header instead visits only the elements between it and the next
-/// header. Same scan, same predicate, same result — it just starts where the
-/// answer is. `SyntaxNode::index()` is O(1) (stored in the cursor).
-///
-/// `header` must be a direct child of the tree the caller splices, which is the
-/// assumption the index-based form already made (it used `header.index()` as an
-/// index into the tree's own child list).
-pub(crate) fn section_end_strict_from(header: &SyntaxNode) -> usize {
+/// Walks from the header instead of collecting every ROOT child, which made a
+/// single-section Move O(document) per member. `header` must be a direct child of
+/// the tree the caller splices.
+fn section_end(header: &SyntaxNode) -> usize {
     let mut k = header.index() + 1;
     let mut sib = header.next_sibling_or_token();
     while let Some(el) = sib {
-        if let NodeOrToken::Node(n) = &el {
-            if matches!(
-                n.kind(),
-                SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) {
-                return k;
-            }
+        match &el {
+            NodeOrToken::Node(n) if is_header(n) => return touching_comment_start(n, |_| true),
+            _ => {}
         }
         k += 1;
         sib = el.next_sibling_or_token();
@@ -818,32 +779,36 @@ pub(crate) fn section_end_strict_from(header: &SyntaxNode) -> usize {
     k
 }
 
-/// [`section_end`] starting from the header **node** — see
-/// [`section_end_strict_from`] for why the index-based form is slow.
-pub(crate) fn section_end_from(header: &SyntaxNode, t_path: &[Seg]) -> usize {
-    let keys = key_path(t_path);
-    let mut k = header.index() + 1;
-    let mut sib = header.next_sibling_or_token();
-    while let Some(el) = sib {
-        if let NodeOrToken::Node(n) = &el {
-            if matches!(
-                n.kind(),
-                SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) && !header_path(n).starts_with(&keys)
-            {
-                return k;
+/// The ROOT-child index where the comment that touches `header` from above starts,
+/// with its line indent. `header`'s own index when there is none, or when `wanted`
+/// refuses the comment (asked with the index of its first `#` line).
+pub(crate) fn touching_comment_start(header: &SyntaxNode, wanted: impl Fn(usize) -> bool) -> usize {
+    let mut first = None;
+    let mut start = header.index();
+    let mut above = header.prev_sibling_or_token();
+    while let Some(NodeOrToken::Token(t)) = above {
+        match t.kind() {
+            SyntaxKind::COMMENT => {
+                first = Some(t.index());
+                start = t.index();
             }
+            SyntaxKind::WHITESPACE if first == Some(t.index() + 1) => start = t.index(),
+            // A blank line: what is above belongs to the section before.
+            SyntaxKind::NEWLINE if t.text().matches('\n').count() > 1 => break,
+            _ => {}
         }
-        k += 1;
-        sib = el.next_sibling_or_token();
+        above = t.prev_sibling_or_token();
     }
-    k
+    match first {
+        Some(c) if wanted(c) => start,
+        _ => header.index(),
+    }
 }
 
 /// The byte offset just past the node at `path`'s **contiguous extent** — the
 /// anchor `Mutation::SetTrailingBlankLines` splices at. Deliberately the same
-/// extent [`delete`] covers ([`section_end_from`] for a `[table]`, so nested
-/// sub-tables are inside it; [`aot_entry_end_from`] for one `[[aot]]` entry),
+/// extent [`delete_many`] covers (nested sub-tables are inside a `[table]` or a
+/// `[[aot]]` entry; a comment touching the next header is not),
 /// so "the blank lines after this node" means the same thing as "the lines a
 /// delete of this node would remove".
 pub(crate) fn extent_end_offset(tree: &SyntaxNode, path: &[Seg]) -> Result<usize, MutateError> {
@@ -864,18 +829,25 @@ pub(crate) fn extent_end_offset(tree: &SyntaxNode, path: &[Seg]) -> Result<usize
             .unwrap_or_else(|| full.len())
     };
     let end = match &target {
-        // A section's extent runs up to the *next* header, so it already
-        // includes any blank separator before it; the shared `anchor_at`
-        // retraction pulls back over it so an existing run stays after the
-        // anchor and is therefore replaceable.
-        Target::Header(header) => idx_to_offset(section_end_from(header, path)),
-        Target::AotEntry(header) => idx_to_offset(aot_entry_end_from(header, &header_path(header))),
+        // A section's extent already includes any blank separator below it; the
+        // shared `anchor_at` retraction pulls back over it so an existing run
+        // stays after the anchor and is therefore replaceable.
+        Target::Header(header) | Target::AotEntry(header) => {
+            let mut end = None;
+            for s in table_member_spans(&idx, path) {
+                let MemberSpan::Section(s) = s else { continue };
+                if s.header == *header || end == Some(s.start()) {
+                    end = Some(s.end());
+                }
+            }
+            idx_to_offset(end.ok_or(MutateError::NotFound)?)
+        }
         Target::AotGroup => {
             let spans = table_member_spans(&idx, path);
             let Some(MemberSpan::Section(last)) = spans.last() else {
                 return Err(MutateError::NotFound);
             };
-            idx_to_offset(section_end_strict_from(last))
+            idx_to_offset(last.end())
         }
         // A keyed entry or an array element: its own span.
         Target::Entry(n) | Target::ArrayElement(n) => usize::from(n.text_range().end()),
@@ -899,26 +871,6 @@ pub(crate) fn extent_end_offset(tree: &SyntaxNode, path: &[Seg]) -> Result<usize
         return Err(MutateError::Unsupported);
     }
     Ok(crate::model::blank_lines::anchor_at(&full, end))
-}
-
-/// The end (exclusive ROOT-child index) of the `[table]` section that starts at
-/// `header_idx`: everything until the next header that is *not* a descendant of
-/// `t_path` (so nested sub-tables stay with their parent), or end of document.
-pub(crate) fn section_end(tree: &SyntaxNode, t_path: &[Seg], header_idx: usize) -> usize {
-    let keys = key_path(t_path);
-    let els: Vec<_> = tree.children_with_tokens().collect();
-    for (k, el) in els.iter().enumerate().skip(header_idx + 1) {
-        if let NodeOrToken::Node(n) = el {
-            if matches!(
-                n.kind(),
-                SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER
-            ) && !header_path(n).starts_with(&keys)
-            {
-                return k;
-            }
-        }
-    }
-    els.len()
 }
 
 /// Remove the comma-separated element at child index `vi` from an `ARRAY` or
@@ -1303,7 +1255,7 @@ pub(crate) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             }
             // A splice renumbers every live handle under the root.
             drop(idx);
-            comment_out_lines(&parent, entry.index(), entry.index() + 1);
+            comment_out_lines(&parent, entry.index(), entry.index() + 1, false);
             Ok(())
         }
         // An element of a multiline array: its lines (with the `,` and the EOL
@@ -1396,17 +1348,27 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
     let ends: Vec<usize> = spans
         .iter()
         .map(|s| match s {
-            MemberSpan::Section(header) => section_end_strict_from(header),
+            MemberSpan::Section(s) => s.end(),
             MemberSpan::Entry(entry) => entry.index() + 1,
         })
         .collect();
-    for (s, end) in spans.iter().zip(ends).rev() {
+    let starts: Vec<usize> = spans.iter().map(MemberSpan::start).collect();
+    for (nth, (s, end)) in spans.iter().zip(ends).enumerate().rev() {
         match s {
             MemberSpan::Entry(entry) => {
                 let parent = entry.parent().ok_or(MutateError::NotFound)?;
-                comment_out_lines(&parent, entry.index(), end);
+                comment_out_lines(&parent, entry.index(), end, false);
             }
-            MemberSpan::Section(header) => comment_out_lines(tree, header.index(), end),
+            MemberSpan::Section(s) => {
+                // What follows is a comment of the next section: two touching
+                // comments would be one, and could not be uncommented apart.
+                let apart = starts.get(nth + 1) != Some(&end)
+                    && matches!(
+                        tree.green().children().nth(end),
+                        Some(NodeOrToken::Token(_))
+                    );
+                comment_out_lines(tree, s.start(), end, apart);
+            }
         }
     }
     Ok(())
@@ -1414,10 +1376,14 @@ fn remark_table_spans(tree: &SyntaxNode, spans: &[MemberSpan]) -> Result<(), Mut
 
 /// Comment out ROOT-children `i..end` line by line: `# `-prefix each source
 /// line, reparse as COMMENT tokens, and splice them back in place. Shared by
-/// the `Target::Entry` remark arm and `remark_table_spans`.
-fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize) {
+/// the `Target::Entry` remark arm and `remark_table_spans`. `apart` leaves the blank
+/// lines below as they are, and adds one if there is none.
+fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize, apart: bool) {
     let raw = root_text(tree, i, end);
-    let body = raw.strip_suffix('\n').unwrap_or(&raw);
+    let body = match apart {
+        true => raw.trim_end(),
+        false => raw.strip_suffix('\n').unwrap_or(&raw),
+    };
     let commented: String = body
         .split('\n')
         .map(|l| {
@@ -1429,7 +1395,10 @@ fn comment_out_lines(tree: &SyntaxNode, i: usize, end: usize) {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let newline = &raw[body.len()..];
+    let mut newline = raw[body.len()..].to_string();
+    if apart && newline.matches('\n').count() < 2 {
+        newline = newline.repeat(2);
+    }
     let frag = crate::model::toml_parse::parse(&format!("{commented}{newline}"))
         .into_syntax()
         .clone_for_update();

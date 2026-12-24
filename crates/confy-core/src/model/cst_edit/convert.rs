@@ -12,7 +12,7 @@ use super::rename::is_key_seg;
 use super::replace_delete::MemberSpan;
 use super::replace_delete::{
     array_make_multiline, entry_array, entry_key_seg_count, path_key_display, replace_value,
-    section_end, table_member_spans,
+    table_member_spans,
 };
 use super::tree_nav::{extend_over_newline, is_scalar_kind, node_at};
 use crate::model::cst_project::{walk, CstIndex, Target};
@@ -284,7 +284,7 @@ pub(crate) fn convert_aot_to_array(
 ) -> Result<(), MutateError> {
     let (start, end) = aot_group_span(idx, path).ok_or(MutateError::Unsupported)?;
     // A sub-section has no place in an inline-table element.
-    let is_entry = |s: &MemberSpan| matches!(s, MemberSpan::Section(h) if owner_path(idx, h).len() == path.len() + 1);
+    let is_entry = |s: &MemberSpan| matches!(s, MemberSpan::Section(s) if owner_path(idx, &s.header).len() == path.len() + 1);
     if !table_member_spans(idx, path).iter().all(is_entry) {
         return Err(MutateError::Illegal(
             "an entry holds a sub-section — flatten it first".into(),
@@ -627,14 +627,11 @@ pub(crate) fn convert_table(
         return Err(MutateError::Unsupported);
     };
     let spans = table_member_spans(idx, path);
-    if spans.iter().any(|s| match s {
-        MemberSpan::Section(sh) => *sh != h,
-        MemberSpan::Entry(_) => true,
-    }) {
+    let [MemberSpan::Section(section)] = &spans[..] else {
         return Err(MutateError::Illegal(
             "only a self-contained [table] (no sub-tables or dotted members) can convert".into(),
         ));
-    }
+    };
     // The lines written in place of the section land in whatever scope precedes
     // them: legal only when the nearest preceding header is the parent scope's
     // own (or none, for a root-level table).
@@ -664,7 +661,7 @@ pub(crate) fn convert_table(
         ));
     }
     let i = h.index();
-    let end = section_end(tree, path, i);
+    let end = section.end();
     let els: Vec<_> = tree.children_with_tokens().collect();
     // Skip the newline that terminates the header line — it belongs to the
     // header, not the body.
