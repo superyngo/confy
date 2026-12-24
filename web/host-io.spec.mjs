@@ -310,6 +310,8 @@ console.log("\n-- BOM --");
     ["desktop command line", { __TAURI__: tauri }, tauriStartupFile],
   ]) {
     globalThis.window = win;
+    // Node 20 has none.
+    globalThis.navigator ??= { userAgent: "" };
     for (const bom of ["\uFEFF", ""]) {
       disk = enc.encode(`${bom}v = 1\n`);
       const opened = await open();
