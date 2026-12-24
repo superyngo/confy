@@ -227,3 +227,64 @@ fn a_schema_knows_a_repeated_key_by_name() {
     s.dispatch(commit("5", None));
     assert!(s.schema_violations().is_empty());
 }
+
+#[test]
+fn keys_that_differ_only_in_how_they_are_written_clash() {
+    let src = "{\n  \"a\": 1,\n  \"b\": 2,\n  \"o\": {\"\\u0061\": 7, \"q\\\"r\": 8}\n}\n";
+    let clash = Err("key collision: a".to_string());
+    let edits = [
+        Mutation::Rename {
+            path: key("b"),
+            new_key: "\"\\u0061\"".into(),
+        },
+        Mutation::Replace {
+            path: key("b"),
+            fragment: "\"\\u0061\": 2".into(),
+        },
+        Mutation::Replace {
+            path: vec![],
+            fragment: "{\"a\": 1, \"\\u0061\": 2}".into(),
+        },
+    ];
+    for m in edits {
+        assert_eq!(apply(src, m), clash);
+    }
+
+    let from_o = |on_collision| Mutation::Move {
+        sources: vec![[key("o"), key("\\u0061")].concat()],
+        target: Target {
+            parent: vec![],
+            index: 3,
+        },
+        on_collision,
+    };
+    assert_eq!(apply(src, from_o(OnCollision::Cancel)), clash);
+    let rest = "  \"b\": 2,\n  \"o\": {\"q\\\"r\": 8},\n";
+    assert_eq!(
+        apply(src, from_o(OnCollision::Overwrite)),
+        Ok(format!("{{\n{rest}  \"\\u0061\": 7\n}}\n"))
+    );
+    // The new name keeps the spelling.
+    assert_eq!(
+        apply(src, from_o(OnCollision::Rename)),
+        Ok(format!("{{\n  \"a\": 1,\n{rest}  \"\\u0061_2\": 7\n}}\n"))
+    );
+
+    // A quote in a key does not end it.
+    let quoted = Mutation::Insert {
+        target: Target {
+            parent: key("o"),
+            index: 0,
+        },
+        fragment: "\"q\\\"r\": 5".into(),
+        on_collision: OnCollision::Overwrite,
+        suggested_key: None,
+    };
+    assert_eq!(
+        apply(src, quoted),
+        Ok(src.replace(
+            "{\"\\u0061\": 7, \"q\\\"r\": 8}",
+            "{\"q\\\"r\": 5, \"\\u0061\": 7}"
+        ))
+    );
+}

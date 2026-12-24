@@ -135,11 +135,16 @@ pub(super) fn split_trailing_marker(item: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Given item text of a member, extract its key name (strips surrounding quotes).
+/// Given item text of a member, extract its key as written, without the quotes.
 pub(super) fn member_key_of_text(text: &str) -> Option<String> {
     let t = text.trim();
     if let Some(rest) = t.strip_prefix('"') {
-        let end = rest.find('"')?;
+        let mut escaped = false;
+        let end = rest.find(|c| {
+            let is_end = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            is_end
+        })?;
         Some(rest[..end].to_string())
     } else {
         None
@@ -165,7 +170,7 @@ pub(super) fn adapt_fragment(
         let key = member
             .children()
             .find(|n| n.kind() == SyntaxKind::KEY)
-            .map(|k| key_name_of(&k))
+            .map(|k| decoded(&key_name_of(&k)))
             .unwrap_or_default();
         let text = member.text().to_string().trim().to_string();
         let trailing = marked(fragment_member_trailing_comment(fragment));
@@ -191,7 +196,7 @@ pub(super) fn adapt_fragment(
             // Synthesize the caller's suggested key (`<arrayKey>_<index>` for a
             // moved array element) or the generic placeholder.
             let key = suggested_key.unwrap_or("placeholder");
-            Ok((format!("\"{key}\": {val}"), Some(key.to_string())))
+            Ok((format!("\"{key}\": {val}"), Some(decoded(key))))
         } else {
             Ok((val, None))
         }

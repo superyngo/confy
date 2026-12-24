@@ -61,16 +61,20 @@ pub(super) fn insert_all(
                     OnCollision::Cancel => return Err(MutateError::Collision(key)),
                     OnCollision::Overwrite => {
                         // The new member replaces every one with its key.
-                        let hit = |it: &String| member_key_of_text(it).as_ref() == Some(&key);
+                        let hit = |it: &String| {
+                            member_key_of_text(it).is_some_and(|k| decoded(&k) == key)
+                        };
                         at -= items[..at].iter().filter(|it| hit(it)).count();
                         items.retain(|it| !hit(it));
                     }
                     OnCollision::Rename => {
-                        key = crate::model::node::next_available_key(&key, |c| {
-                            existing_keys.iter().any(|k| k == c)
+                        let written = member_key_of_text(&item).unwrap_or(key);
+                        let written = crate::model::node::next_available_key(&written, |c| {
+                            existing_keys.contains(&decoded(c))
                         });
                         let value_part = bare_value_of_fragment(&item).unwrap_or(fragment);
-                        item = format!("\"{key}\": {value_part}");
+                        item = format!("\"{written}\": {value_part}");
+                        key = decoded(&written);
                     }
                 }
             }

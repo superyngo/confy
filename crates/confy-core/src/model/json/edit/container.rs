@@ -181,13 +181,19 @@ pub(super) fn collect_items(container: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-/// Extract key names from all MEMBER children of an OBJECT container.
+/// The key that `name`, as the file has it, stands for: `\u0061` is `a`. Keys are
+/// compared by this; paths and rows keep the written form.
+pub(super) fn decoded(name: &str) -> String {
+    crate::model::convert::unescape_json(name, &mut Vec::new())
+}
+
+/// Extract the decoded keys from all MEMBER children of an OBJECT container.
 pub(super) fn existing_object_keys(container: &SyntaxNode) -> Vec<String> {
     container
         .children()
         .filter(|n| n.kind() == SyntaxKind::MEMBER)
         .filter_map(|m| m.children().find(|c| c.kind() == SyntaxKind::KEY))
-        .map(|k| key_name_of(&k))
+        .map(|k| decoded(&key_name_of(&k)))
         .collect()
 }
 

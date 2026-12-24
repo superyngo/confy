@@ -690,7 +690,7 @@ fn parent_column(node: &Node, text: &str) -> usize {
 
 /// Decode a JSON string body. Half of a surrogate pair stands for no character:
 /// it stays as written, with a warning.
-fn unescape_json(s: &str, warnings: &mut Vec<ConvertWarning>) -> String {
+pub(crate) fn unescape_json(s: &str, warnings: &mut Vec<ConvertWarning>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('\\') {

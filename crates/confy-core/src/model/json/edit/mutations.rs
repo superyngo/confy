@@ -39,7 +39,7 @@ pub(super) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KEY)
         .ok_or_else(|| MutateError::Fragment("new key does not parse as a member".into()))?;
-    let decoded_new_key = key_name_of(&new_key_node);
+    let decoded_new_key = decoded(&key_name_of(&new_key_node));
 
     // Sibling collision check: compare decoded-to-decoded (matches YAML's
     // `entry_key_name(&sib) == decoded_new_key` pattern), not raw new_key
@@ -50,7 +50,7 @@ pub(super) fn rename(tree: &SyntaxNode, path: &[Seg], new_key: &str) -> Result<(
             continue;
         }
         if let Some(sib_key_node) = sib.children().find(|n| n.kind() == SyntaxKind::KEY) {
-            if key_name_of(&sib_key_node) == decoded_new_key {
+            if decoded(&key_name_of(&sib_key_node)) == decoded_new_key {
                 return Err(MutateError::Collision(decoded_new_key));
             }
         }
