@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-3 rows open: `B92`, `B95` and `B96`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+2 rows open: `B92` and `B97`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -58,8 +58,7 @@ below is real.
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
 | B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
-| B95 | 2026-12-25 | 2026-12-25 | P3 | **Inserting `[1]` as an element of a TOML array is refused when `Mutation::Insert` has no `suggested_key`** — not reachable in the app: `a` inserts a fixed start value, and `[1]` typed over it works (tried in the terminal app) | `parse_fragment_adapted` reads the text as a header; the only callers without the field pass start values or joined `key = value` rows | XS | Proposed: close without a change |
-| B96 | 2026-12-25 | 2026-12-25 | P2 | **In a file with Windows line ends, most edits write new lines with `\n`** — the file then has both kinds; the values stay. TOML and JSON: add, paste, move, comments, blank lines, `K`, and commenting out in JSON. YAML: only blank lines and end-of-line comments | Tried with every kind of edit on a small file of each format, and in the terminal app (add a row, save). Only the YAML `splice` in `yaml/edit/rows.rs` follows the file; `finish` (TOML) and `validate_semantics` (JSON, YAML) see the whole text of nearly every edit | S | After any edit, a file that had only `\r\n` has only `\r\n`, except inside a TOML multi-line string, whose text is not changed |
+| B97 | 2026-12-25 | 2026-12-25 | P2 | **In JSON, adding or moving a row, or commenting one out, removes blank lines** — adding or moving a row in an object spread over lines removes those between its other rows; commenting out a row removes those below it. The values and comments stay | Seen in the terminal app while checking `B96`, before and after that fix; `{ "a": 1, (blank line) "b": 2 }` with `a` commented out has no blank line left. The code that rebuilds the object is not traced yet | M | The blank lines between the other rows are still there after each of these edits |
 
 ---
 
@@ -117,8 +116,6 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 
 | ID | Closed | Finding | Closed by |
 |---|---|---|---|
-| D120 | 2026-12-24 | **The desktop app mishandles a UTF-8 BOM** (was `B35`) — the website did as well; checked on the built macOS app, opened from the command line, changed and saved · [audit](../audit/2026-12-23-code-audit.md) | `d297a90` |
-| D121 | 2026-12-24 | **In YAML, a deeply indented comment can become text** (was `B89`) — it goes back to the column of the rows; also for a new or replaced row above it | `f6704fe` |
 | D122 | 2026-12-24 | **A row commented out right below a comment cannot be uncommented by itself** (was `B84`) — the last lines that read as rows come back. A note that itself reads as a row comes along; undo works | `81e9640` |
 | D123 | 2026-12-24 | **Moving or pasting a very large TOML table is slow** (was `B82`) — 0.1 s instead of 1.1 s for 3,200 sections; about 54,000 random edits give the same result as before | `40c3228` |
 | D124 | 2026-12-24 | **The TUI event loop is one 584-line function** (was `B33`) — keys are handled in `tui/input.rs`, tested per mode; 2,400 random keys gave the same screens in the old and the new program · [audit](../audit/2026-12-23-code-audit.md) | `e28be25` |
@@ -127,3 +124,5 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 | D127 | 2026-12-25 | **Rewriting a TOML table or array in another form removes the blank lines around it** (was `B90`) — they stay, also after a block edit of a dotted table; every switch tried in the old and the new program | `0931ee0` |
 | D128 | 2026-12-25 | **The end-of-line comment of a `{…}` or `[…]` element in a TOML array goes to another row or is lost** (was `B91`) — it stays with its element; 150 seeds of the random-edit test pass, 99 failed before (31 of them because the test was too strict) | `e2a7c1f` |
 | D129 | 2026-12-25 | **A TOML array element such as `[1]` moved to the top level becomes a section header** (was `B94`) — it stays a value, cut or copied; tried in the old and the new program | `9af10bc` |
+| D130 | 2026-12-25 | **In a file with Windows line ends, most edits write new lines with `\n`** (was `B96`) — they stay `\r\n` in all three formats, except inside a TOML multi-line string; every kind of edit gives the same text as in a Unix copy, tried in the old and the new program as well | `5f0abde` |
+| D131 | 2026-12-25 | **Inserting `[1]` as an element of a TOML array is refused** (was `B95`) — closed without a change: only a direct call to the core can do it, and typing `[1]` in the app works | `f017cb3` |

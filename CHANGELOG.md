@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: close `B95` (no change needed) and `B96`; open `B97`, blank lines lost by JSON edits
 - fix: a file with Windows line ends keeps them through every edit. Most edits in TOML and JSON, and some in YAML, wrote Unix ones; moving a row below a `//` comment in JSON left a stray `\r` (B96)
 - docs: `B95` corrected (the app is not affected) and `B96` widened to all three formats
 - docs: close `B90`, `B91` and `B94` as `D127`–`D129`; open `B95` and `B96`, two small TOML findings
