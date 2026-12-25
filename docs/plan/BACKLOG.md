@@ -59,7 +59,7 @@ below is real.
 |---|---|---|---|---|---|---|---|
 | B90 | 2026-12-24 | 2026-12-24 | P3 | **Switching a TOML one-line table or array to sections or dotted keys with `K` removes the blank line below it** — the values and comments stay | `extend_over_newline` in `cst_edit/convert.rs` takes the whole line end, blank lines included; seen while testing `B87` | XS | The blank line is still there |
 | B91 | 2026-12-24 | 2026-12-24 | P3 | **A TOML element added behind the last one takes over that one's end-of-line comment** — only in an array with several lines inside a one-line table; nothing is lost | Seen once in the random edits of `edit_locality.rs` with another seed: `array_insert`, `cst_edit/move_paste.rs` | S | The comment stays with its element |
-| B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | The owner decides: turn Web Analytics off in Cloudflare, or allow the script in the CSP and name it in the privacy policy |
+| B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
 
 ---
 
