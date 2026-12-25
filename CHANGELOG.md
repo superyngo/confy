@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 2026-12-25
 
 - docs: nine lessons are absorbed by the skills repo; open `B99` (the Marketplace token stops on 2027-01-27) and `B100` (release workflow permissions, pins and glibc)
-- docs: open `B101` (the Microsoft Store upload does not compare the package with the tag)
+- docs: open `B101` (the Microsoft Store upload does not compare the package with the tag, and pins an old `msstore`)
 
 ## [v1.4.1] - 2026-12-25
 
