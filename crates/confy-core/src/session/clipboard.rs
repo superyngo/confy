@@ -370,10 +370,8 @@ impl Session {
                     target: target.clone(),
                     fragment: frag.clone(),
                     on_collision,
-                    // `None` for anything but a bare scalar pulled from a
-                    // keyed array: keyed fragments ignore this field, and
-                    // unkeyed/nested arrays fall back to the format's
-                    // generic placeholder key, as before this existed.
+                    // `None` for anything but an array element. Keyed
+                    // fragments ignore this field.
                     suggested_key: src
                         .as_deref()
                         .and_then(crate::model::node::array_element_suggested_key),

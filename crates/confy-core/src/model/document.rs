@@ -310,6 +310,8 @@ pub enum Mutation {
         /// (a table/object/mapping destination, no key of its own) — e.g.
         /// `<arrayKey>_<index>` for a scalar moved/copied out of an array
         /// element. `None` falls back to the format's generic placeholder key.
+        /// In TOML it also says that the fragment is a value: `[1]` could be a
+        /// header.
         /// Ignored when the fragment already carries its own key.
         suggested_key: Option<String>,
     },

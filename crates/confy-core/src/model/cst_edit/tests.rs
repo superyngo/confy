@@ -2764,6 +2764,69 @@ fn a_commented_element_does_not_go_into_an_array_on_one_line() {
 }
 
 #[test]
+fn an_array_element_that_reads_as_a_header_moves_as_a_value() {
+    let k = |s: &str| Seg::Key(s.into());
+    let mv = |src: &str, from: Vec<Seg>, parent: Vec<Seg>, index| {
+        let mut d = doc(src);
+        d.apply(Mutation::Move {
+            sources: vec![from],
+            target: InsTarget { parent, index },
+            on_collision: OnCollision::Cancel,
+        })
+        .unwrap();
+        d.serialize()
+    };
+    for v in ["[1]", "[\"x\"]", "[true]", "[[1]]", "[1, 2]"] {
+        let src = format!("a = [0, {v}]\nb = [7]\n[t]\nz = 0\n");
+        let el = || vec![k("a"), Seg::Index(1)];
+        assert_eq!(
+            mv(&src, el(), vec![], 2),
+            format!("a = [0]\nb = [7]\na_1 = {v}\n[t]\nz = 0\n")
+        );
+        assert_eq!(
+            mv(&src, el(), vec![k("t")], 1),
+            format!("a = [0]\nb = [7]\n[t]\nz = 0\na_1 = {v}\n")
+        );
+        assert_eq!(
+            mv(&src, el(), vec![k("b")], 1),
+            format!("a = [0]\nb = [7, {v}]\n[t]\nz = 0\n")
+        );
+        assert_eq!(
+            mv(&src, el(), vec![k("a")], 0),
+            format!("a = [{v}, 0]\nb = [7]\n[t]\nz = 0\n")
+        );
+    }
+    // Out of an array without a key.
+    assert_eq!(
+        mv(
+            "a = [[[1], 2]]\n",
+            vec![k("a"), Seg::Index(0), Seg::Index(0)],
+            vec![],
+            1
+        ),
+        "a = [[2]]\nplaceholder = [1]\n"
+    );
+    // With its comment.
+    assert_eq!(
+        mv(
+            "a = [\n  [1], # one\n]\nb = 2\n",
+            vec![k("a"), Seg::Index(0)],
+            vec![],
+            2
+        ),
+        "a = [\n]\nb = 2\na_0 = [1] # one\n"
+    );
+    // An entry of an array of tables is still a section.
+    let s = mv(
+        "[[a]]\nx = 1\n\n[[b]]\n",
+        vec![k("a"), Seg::Index(0)],
+        vec![k("b")],
+        1,
+    );
+    assert_eq!(s, "[[b]]\n[[b]]\nx = 1\n");
+}
+
+#[test]
 fn move_element_into_array_stays_bare() {
     let s = move_elem(
         "arr = [{ foo = 1 }]\nbrr = [9]\n",

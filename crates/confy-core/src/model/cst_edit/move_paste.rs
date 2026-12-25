@@ -658,7 +658,8 @@ pub(crate) const PLACEHOLDER_KEY: &str = "placeholder";
 /// (`true`), adapting across container types (D1 simple adaptation). Returns the
 /// parsed fragment and whether a synthesized key was added for it.
 ///
-/// A fragment that parses as a TOML document is used as-is (a keyed entry, or a
+/// `suggested_key` is given only for a former array element, which is read as a
+/// value first. Any other fragment that parses as a TOML document is used as-is (a keyed entry, or a
 /// `[table]`/`[[aot]]` section). A fragment that does not (a **bare array-element
 /// value** like `42` or `{ a = 1 }`) is wrapped as `<key> = <value>` (the
 /// caller's `suggested_key`, else `PLACEHOLDER_KEY`) so it
@@ -672,6 +673,20 @@ pub(crate) fn parse_fragment_adapted(
     into_array: bool,
     suggested_key: Option<&str>,
 ) -> Result<(SyntaxNode, bool), MutateError> {
+    let as_value = || {
+        let key = quote_key_seg(suggested_key.unwrap_or(PLACEHOLDER_KEY));
+        crate::model::toml_parse::parse(&format!("{key} = {}\n", frag_text.trim_end()))
+    };
+    // `[1]` is a header too, but not when it was an array element.
+    if suggested_key.is_some() {
+        let parse = as_value();
+        if parse.errors.is_empty() {
+            let node = parse.into_syntax().clone_for_update();
+            if node.children().count() == 1 {
+                return Ok((node, true));
+            }
+        }
+    }
     let parse = crate::model::toml_parse::parse(frag_text);
     if parse.errors.is_empty() {
         let node = parse.into_syntax().clone_for_update();
@@ -690,12 +705,7 @@ pub(crate) fn parse_fragment_adapted(
         return Ok((node, false));
     }
     // Not a standalone document — try treating it as a bare value with a key.
-    let wrapped = format!(
-        "{} = {}\n",
-        quote_key_seg(suggested_key.unwrap_or(PLACEHOLDER_KEY)),
-        frag_text.trim_end()
-    );
-    let parse2 = crate::model::toml_parse::parse(&wrapped);
+    let parse2 = as_value();
     match parse2.errors.first() {
         Some(e) => Err(MutateError::Fragment(e.to_string())),
         None => Ok((parse2.into_syntax().clone_for_update(), true)),

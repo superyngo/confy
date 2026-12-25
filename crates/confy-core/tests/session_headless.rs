@@ -2314,6 +2314,45 @@ fn copy_paste_dotted_table_into_its_own_scope_does_not_panic() {
     );
 }
 
+#[test]
+fn a_copied_array_element_that_reads_as_a_header_is_pasted_as_a_value() {
+    use confy_core::model::document::{OnCollision, Target};
+    let k = |s: &str| Seg::Key(s.into());
+    for (from, parent, index, want) in [
+        (
+            vec![k("a"), Seg::Index(1)],
+            vec![],
+            1,
+            "a = [0, [1], [[2]]]\na_1 = [1]\n",
+        ),
+        (
+            vec![k("a"), Seg::Index(1)],
+            vec![k("a")],
+            0,
+            "a = [[1], 0, [1], [[2]]]\n",
+        ),
+        (
+            vec![k("a"), Seg::Index(2)],
+            vec![],
+            1,
+            "a = [0, [1], [[2]]]\na_2 = [[2]]\n",
+        ),
+        (
+            vec![k("a"), Seg::Index(2), Seg::Index(0)],
+            vec![],
+            1,
+            "a = [0, [1], [[2]]]\nplaceholder = [2]\n",
+        ),
+    ] {
+        let mut s = toml_session("a = [0, [1], [[2]]]\n");
+        s.reveal_path(from);
+        s.copy_selected();
+        let copied = s.clipboard.take().unwrap();
+        s.do_paste(copied, Target { parent, index }, OnCollision::Cancel, false);
+        assert_eq!(s.serialize().unwrap(), want);
+    }
+}
+
 // ---- Stale `self.tree` after a partial multi-fragment paste failure ----
 //
 // Regression for a second bug found in the same `systematic-debugging` pass:

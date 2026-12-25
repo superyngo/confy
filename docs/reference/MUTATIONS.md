@@ -31,7 +31,8 @@ Notes:
   into a keyed destination synthesizes `<array's own key>_<index>` (`b_1` out of `b = [x, y]`),
   carried on `Mutation::Insert.suggested_key` and shared by all three backends
   (`model/node.rs::array_element_suggested_key`). It falls back to the generic `placeholder = …`
-  only when the array has no key of its own — nested or root-level bare.
+  only when the array has no key of its own — nested or root-level bare. In TOML the field also marks
+  the fragment as a value: an element `[1]` would read as a header.
 - A **whole table** is moved/copied by fanning out over its **member spans** — all of them, even
   scattered (`[a] … [b] … [a.sub]` moves both sections; `[[a.list]]` sub-groups travel in entry
   order). Headers are captured scope-relative (`[a.sub]` cut as table `sub` → `[sub]`) and
