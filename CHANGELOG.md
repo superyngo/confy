@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- fix(toml): switching a table or array to another form with `K`, or editing a dotted table as a block, keeps the blank lines below it (B90)
 - docs: causes found for `B90` and `B91`, both wider than first noted; open `B94`, a nested array that turns into a section header when moved
 - docs: close `B93` as `D126`
 - fix(ci): `scripts/sync-releases-md.sh` uses the bot's name for its own commit only; run locally, it no longer changes who later commits are from (B93)

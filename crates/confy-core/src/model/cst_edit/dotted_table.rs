@@ -6,12 +6,12 @@ use super::keys::{join_segs, typed_key};
 use super::move_paste::inline_table_insert;
 use super::rename::{entry_seg_idx, is_key_seg, rename_key_seg_at_pos};
 use super::replace_delete::{delete_seq_element, detach_entry_line};
-use super::tree_nav::node_at;
+use super::tree_nav::{node_at, replace_rows};
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::MutateError;
 use crate::model::node::{Node, NodeKind, Seg};
 use taplo::rowan::NodeOrToken;
-use taplo::syntax::{SyntaxKind, SyntaxNode};
+use taplo::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
 /// Replace a scalar value in place (inline value edit). `toml` is a `key = <value>`
 /// fragment (array elements use a synthetic `__elem__ = <value>`); only the scalar
@@ -173,7 +173,7 @@ pub(crate) fn replace_dotted_table(
     }
     // Remove the non-first members (whole lines); `detach` is position-independent.
     for m in &members[1..] {
-        detach_entry_line(m);
+        detach_member_line(m, &first);
     }
     // Replace the first member's slot (line) with the edited block.
     let i = first.index();
@@ -181,8 +181,33 @@ pub(crate) fn replace_dotted_table(
         Some(NodeOrToken::Token(t)) if t.kind() == SyntaxKind::NEWLINE => i + 2,
         _ => i + 1,
     };
-    tree.splice_children(i..end, els);
+    replace_rows(tree, i..end, els);
     Ok(())
+}
+
+/// Remove the line of `member`, but keep the blank lines below it: a `NEWLINE`
+/// token holds a line end and the blank lines after it, so one of the two around
+/// the member stays. That is the lower one right after `first`, whose row takes the
+/// member in, and else the one with more blank lines.
+fn detach_member_line(member: &SyntaxNode, first: &SyntaxNode) {
+    let newline = |e: Option<SyntaxElement>| e.filter(|e| e.kind() == SyntaxKind::NEWLINE);
+    let Some(above) = newline(member.prev_sibling_or_token()) else {
+        return detach_entry_line(member);
+    };
+    let below = newline(member.next_sibling_or_token());
+    let after_first = above
+        .prev_sibling_or_token()
+        .as_ref()
+        .and_then(|e| e.as_node())
+        == Some(first);
+    match below {
+        Some(below) if !after_first && below.to_string().len() <= above.to_string().len() => {
+            below.detach()
+        }
+        None if !after_first => {}
+        _ => above.detach(),
+    }
+    member.detach();
 }
 
 /// Block-rewrite a synthetic `[T/D]` table *inside an inline table*: remove every

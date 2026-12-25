@@ -1470,6 +1470,94 @@ fn convert_err(
 }
 
 #[test]
+fn convert_keeps_the_blank_lines_below() {
+    use crate::model::document::KindTarget as KT;
+    let a = || vec![Seg::Key("a".into())];
+    let cases = [
+        (
+            "a = { x = 1 }\n\n\n[b]\n",
+            KT::TableScope,
+            "[a]\nx = 1\n\n\n[b]\n",
+        ),
+        (
+            "a = { x = 1 }\n\nb = 2\n",
+            KT::TableDotted,
+            "a.x = 1\n\nb = 2\n",
+        ),
+        (
+            "a.x = 1\n\nb = 2\n",
+            KT::TableInline,
+            "a = { x = 1 }\n\nb = 2\n",
+        ),
+        ("a.x = 1\n\n[b]\n", KT::TableScope, "[a]\nx = 1\n\n[b]\n"),
+        (
+            "[a]\nx = 1\n\n[b]\n",
+            KT::TableInline,
+            "a = { x = 1 }\n\n[b]\n",
+        ),
+        (
+            "[a]\nx = 1\n\n# b\n[b]\n",
+            KT::TableInline,
+            "a = { x = 1 }\n\n# b\n[b]\n",
+        ),
+        (
+            "a = [{ x = 1 }]\n\n[b]\n",
+            KT::ArrayOfTables,
+            "[[a]]\nx = 1\n\n[b]\n",
+        ),
+        (
+            "[[a]]\nx = 1\n\n[b]\n",
+            KT::ArrayInline,
+            "a = [{ x = 1 }]\n\n[b]\n",
+        ),
+        (
+            "[[a]]\nx = 1\n\n[b]\n",
+            KT::ArrayMultiline,
+            "a = [\n  { x = 1 },\n]\n\n[b]\n",
+        ),
+        ("[a]\nx = 1\n\n[b]\n", KT::TableDotted, "a.x = 1\n\n[b]\n"),
+        // Rows joined into one: the blank line between them goes, not the one below.
+        (
+            "a.x = 1\n\na.y = 2\nb = 3\n",
+            KT::TableInline,
+            "a = { x = 1, y = 2 }\nb = 3\n",
+        ),
+        (
+            "a.x = 1\na.y = 2\n\nb = 3\n",
+            KT::TableInline,
+            "a = { x = 1, y = 2 }\n\nb = 3\n",
+        ),
+        // A member taken from further down leaves its blank line there.
+        (
+            "a.x = 1\n\nb = 3\na.y = 2\n\nc = 4\n",
+            KT::TableInline,
+            "a = { x = 1, y = 2 }\n\nb = 3\n\nc = 4\n",
+        ),
+        // Nothing below: no line is added.
+        ("[a]\nx = 1\n", KT::TableInline, "a = { x = 1 }\n"),
+        (
+            "a.x = 1\n\na.y = 2",
+            KT::TableInline,
+            "a = { x = 1, y = 2 }\n",
+        ),
+    ];
+    for (src, to, want) in cases {
+        assert_eq!(convert(src, a(), to), want, "{src:?}");
+    }
+}
+
+#[test]
+fn a_block_edit_of_a_dotted_table_keeps_the_blank_lines_below() {
+    let mut d = doc("a.x = 1\na.y = 2\n\nb = 3\n");
+    d.apply(Mutation::Replace {
+        path: vec![Seg::Key("a".into())],
+        fragment: "a.x = 9\n".into(),
+    })
+    .unwrap();
+    assert_eq!(d.serialize(), "a.x = 9\n\nb = 3\n");
+}
+
+#[test]
 fn convert_string_notations() {
     use crate::model::document::KindTarget as KT;
     let k = |s: &str| vec![Seg::Key(s.into())];

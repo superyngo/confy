@@ -2,6 +2,7 @@
 //! the `cst_edit` submodules — split out of `cst_edit.rs` (Task 15,
 //! 2026-08-11 audit remediation).
 
+use super::move_paste::trivia_tokens;
 use crate::model::cst_project::{CstIndex, Target};
 use crate::model::document::{MutateError, Target as InsTarget};
 use crate::model::node::{Node, Seg};
@@ -254,6 +255,28 @@ pub(crate) fn extend_over_newline_in(els: &[SyntaxElement], at: usize) -> usize 
     } else {
         at
     }
+}
+
+/// Put `els` in place of the ROOT children `range`, whole lines, and keep the blank
+/// lines at its end: taplo lexes them into the `NEWLINE` token of the line above.
+pub(crate) fn replace_rows(
+    tree: &SyntaxNode,
+    range: std::ops::Range<usize>,
+    mut els: Vec<SyntaxElement>,
+) {
+    let removed: Vec<_> = tree.children_with_tokens().collect();
+    let removed = &removed[range.clone()];
+    let is_space =
+        |e: &&SyntaxElement| matches!(e.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE);
+    let space = removed.iter().rev().take_while(is_space).count();
+    let space: String = removed[removed.len() - space..]
+        .iter()
+        .map(|e| e.to_string())
+        .collect();
+    if let (Some((_, blank)), false) = (space.split_once('\n'), els.is_empty()) {
+        els.extend(trivia_tokens(blank));
+    }
+    tree.splice_children(range, els);
 }
 
 /// The mirror of [`extend_over_newline`] at the *start* of a line-owning span: if

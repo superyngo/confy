@@ -14,7 +14,7 @@ use super::replace_delete::{
     array_make_multiline, entry_array, entry_key_seg_count, path_key_display, replace_value,
     table_member_spans,
 };
-use super::tree_nav::{extend_over_newline, is_scalar_kind, node_at};
+use super::tree_nav::{extend_over_newline, is_scalar_kind, node_at, replace_rows};
 use crate::model::cst_project::{walk, CstIndex, Target};
 use crate::model::document::MutateError;
 use crate::model::node::{Node, Seg};
@@ -408,7 +408,7 @@ pub(crate) fn convert_aot_to_array(
     for e in &new_els {
         e.detach();
     }
-    tree.splice_children(start..end, new_els);
+    replace_rows(tree, start..end, new_els);
     Ok(())
 }
 
@@ -487,7 +487,7 @@ pub(crate) fn convert_array_to_aot(
     }
     let i = entry.index();
     let end = extend_over_newline(tree, i + 1);
-    tree.splice_children(i..end, new_els);
+    replace_rows(tree, i..end, new_els);
     Ok(())
 }
 
@@ -603,7 +603,7 @@ pub(crate) fn convert_table(
         }
         let i = entry.index();
         let end = extend_over_newline(tree, i + 1);
-        tree.splice_children(i..end, els);
+        replace_rows(tree, i..end, els);
         return Ok(());
     }
 
@@ -779,7 +779,11 @@ pub(crate) fn convert_table(
     for e in &new_els {
         e.detach();
     }
-    tree.splice_children(i..end, new_els);
+    match target {
+        // The body written back holds its blank lines already.
+        KT::TableDotted => tree.splice_children(i..end, new_els),
+        _ => replace_rows(tree, i..end, new_els),
+    }
     Ok(())
 }
 
