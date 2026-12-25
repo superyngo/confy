@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: `B95` corrected (the app is not affected) and `B96` widened to all three formats
 - docs: close `B90`, `B91` and `B94` as `D127`–`D129`; open `B95` and `B96`, two small TOML findings
 - fix(toml): an array element such as `[1]` or `["x"]` stays a value when it is moved or copied. At the top level it became a `[1]` section, and another array refused it (B94)
 - fix(toml): the comment behind a `{…}` or `[…]` element of an array stays with it. Moving or copying the element lost the comment, and adding another one behind it took the comment over (B91)
