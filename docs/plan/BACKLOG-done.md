@@ -126,3 +126,4 @@ Older Done rows moved verbatim from [BACKLOG.md](BACKLOG.md) (`docs.backlog-arch
 | D120 | 2026-12-24 | **The desktop app mishandles a UTF-8 BOM** (was `B35`) — the website did as well; checked on the built macOS app, opened from the command line, changed and saved · [audit](../audit/2026-12-23-code-audit.md) | `d297a90` |
 | D121 | 2026-12-24 | **In YAML, a deeply indented comment can become text** (was `B89`) — it goes back to the column of the rows; also for a new or replaced row above it | `f6704fe` |
 | D122 | 2026-12-24 | **A row commented out right below a comment cannot be uncommented by itself** (was `B84`) — the last lines that read as rows come back. A note that itself reads as a row comes along; undo works | `81e9640` |
+| D123 | 2026-12-24 | **Moving or pasting a very large TOML table is slow** (was `B82`) — 0.1 s instead of 1.1 s for 3,200 sections; about 54,000 random edits give the same result as before | `40c3228` |
