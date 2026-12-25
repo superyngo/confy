@@ -45,8 +45,12 @@ if git diff --quiet -- "$file"; then
   exit 0
 fi
 
-git config user.name "github-actions[bot]"
-git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+# Environment, not `git config`: it ends with this script, so a local run leaves
+# the clone's identity alone. The rebase below needs the committer too.
+export GIT_AUTHOR_NAME="github-actions[bot]"
+export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 git add "$file"
 git commit -m "docs: RELEASES.md -- ${anchor} -> ${version}"
 
