@@ -63,5 +63,5 @@ that made it, drop the answer when that is gone, and never refill a form that is
 ## Cases
 
 - [Code audit, 2026-12-23](../audit/2026-12-23-code-audit.md): C2, C3, H1, H6, H7, H12, M5, M9, M15
-- [Backlog](../plan/BACKLOG.md), former IDs: `B4`, `B45` (2); `B77`, `B80`, `B81` (3); `B12`, `B13`,
+- [Backlog, done rows](../plan/BACKLOG-done.md), former IDs: `B4`, `B45` (2); `B77`, `B80`, `B81` (3); `B12`, `B13`,
   `B18`, `B28` (4); `B29`, `B30` (5)

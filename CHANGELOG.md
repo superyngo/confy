@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: move 90 older Done rows from the backlog to `BACKLOG-done.md`; the 10 most recent stay
 - docs: add `docs/note/` with nine lessons from the last month, on editing user files and on shipping to hosts, and send them to the skills repo
 - docs: `B92` is decided, Web Analytics goes off in Cloudflare
 - docs: record what v1.4.0 confirmed: the release page shows the tag's notes, the website is updated again, sends its CSP, and its touch version opens offline. Open `B92`, the CSP blocks Cloudflare's visitor statistics

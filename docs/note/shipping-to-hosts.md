@@ -47,5 +47,5 @@ workflow now runs the same checks as CI, through a shared action, and publishing
 ## Cases
 
 - [Code audit, 2026-12-23](../audit/2026-12-23-code-audit.md): H12, H13
-- [Backlog](../plan/BACKLOG.md), former IDs: `B18`, `B25` (1); `B31` (2); `B27` (3); `B19` (4)
+- [Backlog, done rows](../plan/BACKLOG-done.md), former IDs: `B18`, `B25` (1); `B31` (2); `B27` (3); `B19` (4)
 - [Tauri](../reference/TAURI.md) and [VS Code](../reference/VSCODE.md) contracts: current behavior
