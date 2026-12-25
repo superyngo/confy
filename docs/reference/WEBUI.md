@@ -984,9 +984,9 @@ GitHub Actions workflow). The repo carries three deploy files:
 - `web/_headers` — the response headers of the site (Cloudflare reads it from `web/dist`): the
   Content-Security-Policy, the desktop app's without its `ipc:` part ([TAURI.md](TAURI.md)).
   `csp.spec.mjs` keeps the two the same; `npm run serve` does not send it.
-- Web Analytics is off for this host only, by a Configuration Rule in the Cloudflare zone
-  (`confy: no Web Analytics`, `disable_rum`; not in this repo). The zone-wide switch stays on for
-  the other sites. Without the rule Cloudflare adds a script to the page that the CSP blocks.
+- Web Analytics is off for this host, by a Configuration Rule in the Cloudflare zone
+  (`confy, www: no automatic Web Analytics`, `disable_rum`; not in this repo). `www` shares the rule
+  because it has its own script; the zone-wide switch stays on for the other sites. Without the rule Cloudflare adds a script to the page that the CSP blocks.
 - `wrangler.toml` — the CF **deploy command** (`npx wrangler deploy`) reads it:
   an assets-only Worker named `confy` serving `web/dist`.
 
