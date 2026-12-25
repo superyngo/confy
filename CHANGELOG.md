@@ -10,8 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.4.1] - 2026-12-25
+
 ### 2026-12-25
 
+- chore: release v1.4.1
 - docs: the Cloudflare rule that turns Web Analytics off now covers `www` too and has a new name
 - docs: close `B92`
 - docs: Web Analytics is off for the website, by a rule in Cloudflare for its host only (B92)
