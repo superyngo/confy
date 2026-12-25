@@ -79,30 +79,10 @@ pub(super) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             let container = member.parent().expect("member has parent");
 
             // Find the member's position in item order, by node identity.
-            let anchored = collect_items_with_anchors(&container);
-            let member_text = member.text().to_string().trim().to_string();
-            let member_pos = anchored
+            let member_pos = collect_items_with_anchors(&container)
                 .iter()
                 .position(|(_, a)| matches!(a, rowan::NodeOrToken::Node(n) if n == &member))
                 .ok_or(MutateError::NotFound)?;
-            let items: Vec<String> = anchored.into_iter().map(|(s, _)| s).collect();
-
-            // Build comment text: prefix each line with "// ". A trailing
-            // same-line comment (folded into this item by
-            // `collect_items_with_anchors`) stays on the commented block's
-            // last line — replacing the item outright would drop it.
-            let mut commented: String = member_text
-                .lines()
-                .map(|l| format!("// {l}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if let Some(trailing) = trailing_comment_of_node(&member) {
-                commented.push_str("  ");
-                commented.push_str(&trailing);
-            }
-
-            let mut new_items = items.clone();
-            new_items[member_pos] = commented;
 
             // Remark needs a line of its own. Inside a single-line container
             // a `//` would swallow the rest of the line, so the gesture does
@@ -110,7 +90,7 @@ pub(super) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
             if !container.text().to_string().contains('\n') {
                 return Err(MutateError::Unsupported);
             }
-            let new_text = rebuild_multiline(&container, &new_items);
+            let new_text = with_row_commented(&container, member_pos);
             let new_container =
                 parse_container_text(&new_text, container.kind() == SyntaxKind::OBJECT)?;
             replace_node(&container, new_container);
@@ -127,7 +107,6 @@ pub(super) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
                 .iter()
                 .position(|(_, a)| matches!(a, rowan::NodeOrToken::Token(t) if t == &first_tok))
                 .ok_or(MutateError::NotFound)?;
-            let items: Vec<String> = anchored.into_iter().map(|(s, _)| s).collect();
 
             // Strip "// " (or "//") prefix from each line to recover member text.
             let member_text: String = block_text
@@ -175,10 +154,7 @@ pub(super) fn remark(tree: &SyntaxNode, path: &[Seg]) -> Result<(), MutateError>
                 }
             };
 
-            let mut new_items = items.clone();
-            new_items.splice(comment_pos..=comment_pos, new);
-
-            let new_text = rebuild_multiline(&container, &new_items);
+            let new_text = with_comment_replaced(&container, comment_pos, &new);
             let new_container = parse_container_text(&new_text, is_object)?;
             replace_node(&container, new_container);
             Ok(())
@@ -221,17 +197,7 @@ pub(super) fn edit_comment(tree: &SyntaxNode, path: &[Seg], text: &str) -> Resul
         .iter()
         .position(|(_, a)| matches!(a, rowan::NodeOrToken::Token(t) if t == &first_tok))
         .ok_or(MutateError::NotFound)?;
-    let items: Vec<String> = anchored.into_iter().map(|(s, _)| s).collect();
-
-    let mut new_items = items.clone();
-    new_items[comment_pos] = text.to_string();
-
-    let is_multiline = container.text().to_string().contains('\n');
-    let new_text = if is_multiline {
-        rebuild_multiline(&container, &new_items)
-    } else {
-        rebuild_inline(&container, &new_items)
-    };
+    let new_text = with_comment_replaced(&container, comment_pos, &[text.to_string()]);
     let new_container = parse_container_text(&new_text, container.kind() == SyntaxKind::OBJECT)?;
     replace_node(&container, new_container);
     Ok(())
@@ -256,9 +222,12 @@ pub(super) fn insert_comment(
     let container = find_container(tree, &target.parent)?;
     let mut items = collect_items(&container);
     let idx = target.index.min(items.len());
-    items.insert(idx, text.to_string());
-
-    let new_text = rebuild(&container, &items);
+    let new_text = if container.text().contains_char('\n') {
+        with_rows(&container, idx, &[text.to_string()])
+    } else {
+        items.insert(idx, text.to_string());
+        rebuild(&container, &items)
+    };
     let new_container = parse_container_text(&new_text, container.kind() == SyntaxKind::OBJECT)?;
     replace_node(&container, new_container);
     Ok(())

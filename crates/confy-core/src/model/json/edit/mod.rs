@@ -10,6 +10,7 @@ mod insert;
 mod mutations;
 mod replace_delete;
 mod resolve;
+mod rows;
 pub(crate) mod spans;
 
 use container::*;
@@ -22,6 +23,7 @@ use mutations::*;
 use replace_delete::*;
 use resolve::*;
 pub(crate) use resolve::{resolve, serialize_fragment};
+use rows::*;
 
 use crate::model::document::{KindTarget, MutateError, Mutation, OnCollision, Target as MutTarget};
 use crate::model::json::project::{trailing_comment_of_node, walk, Target};

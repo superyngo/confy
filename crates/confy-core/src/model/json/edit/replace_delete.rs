@@ -97,44 +97,67 @@ pub(super) fn delete_many(syntax: &SyntaxNode, paths: &[Vec<Seg>]) -> Result<Str
         groups[g].targets.push((is_comment, start_of(&el)));
     }
     let mut cuts = Vec::new();
-    for Group {
-        mut children,
-        mut targets,
-    } in groups
-    {
-        // Comments first: removing the key between two comments would join them
-        // into one block, and deleting the first would then take both.
-        targets.sort_unstable_by_key(|&(is_comment, at)| (!is_comment, std::cmp::Reverse(at)));
-        targets.dedup();
-        for (is_comment, at) in targets {
-            let i = children
-                .binary_search_by_key(&at, start_of)
-                .map_err(|_| MutateError::NotFound)?;
-            let (start, end, comma) = if is_comment {
-                let (start, end) = comment_span(&children, i);
-                (start, end, None)
-            } else {
-                let (start, end, comma) = item_span(&children, i);
-                (start, past_trailing_comment(&children, end), comma)
-            };
-            let mut cut = |e: Element| {
-                let r = e.text_range();
-                cuts.push((r.start().into(), r.end().into()));
-            };
-            children.drain(start..end).for_each(&mut cut);
-            if let Some(i) = comma {
-                cut(children.remove(i));
-            }
-        }
+    for g in groups {
+        cuts.extend(cuts_of(g.children, g.targets)?);
     }
     Ok(crate::model::cuts::apply(&syntax.to_string(), cuts))
+}
+
+/// The text of `container`, a document's top-level value, without its members or
+/// elements at `items`.
+pub(super) fn without_items(
+    container: &SyntaxNode,
+    items: &[usize],
+) -> Result<String, MutateError> {
+    let all = collect_items_with_anchors(container);
+    let targets = items
+        .iter()
+        .map(|&i| (false, usize::from(all[i].1.text_range().start())))
+        .collect();
+    let cuts = cuts_of(container.children_with_tokens().collect(), targets)?;
+    Ok(crate::model::cuts::apply(&container.to_string(), cuts))
+}
+
+/// The byte ranges to cut for `targets`, each `(is a comment, start offset)`, among
+/// the `children` of one container.
+fn cuts_of(
+    mut children: Vec<Element>,
+    mut targets: Vec<(bool, usize)>,
+) -> Result<Vec<(usize, usize)>, MutateError> {
+    let start_of = |e: &Element| usize::from(e.text_range().start());
+    let mut cuts = Vec::new();
+    // Comments first: removing the key between two comments would join them
+    // into one block, and deleting the first would then take both.
+    targets.sort_unstable_by_key(|&(is_comment, at)| (!is_comment, std::cmp::Reverse(at)));
+    targets.dedup();
+    for (is_comment, at) in targets {
+        let i = children
+            .binary_search_by_key(&at, start_of)
+            .map_err(|_| MutateError::NotFound)?;
+        let (start, end, comma) = if is_comment {
+            let (start, end) = comment_span(&children, i);
+            (start, end, None)
+        } else {
+            let (start, end, comma) = item_span(&children, i);
+            (start, past_trailing_comment(&children, end), comma)
+        };
+        let mut cut = |e: Element| {
+            let r = e.text_range();
+            cuts.push((r.start().into(), r.end().into()));
+        };
+        children.drain(start..end).for_each(&mut cut);
+        if let Some(i) = comma {
+            cut(children.remove(i));
+        }
+    }
+    Ok(cuts)
 }
 
 /// The child range a member or array element at `node_idx` occupies: the node, its
 /// comma, and the newline + indent before it, unless something else stays on its
 /// line. Its trailing comment is not included
 /// (see [`past_trailing_comment`]). The third value is the comma that ends up
-/// last when a comment, which stays, is between it and the range.
+/// last when a comment or blank line, which stays, is between it and the range.
 fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usize>) {
     let n = children.len();
     let mut start = node_idx;
@@ -170,6 +193,7 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usi
     let mut lone_comma = None;
     if !found_trailing_comma {
         let mut past_comment = false;
+        let mut newlines = 0;
         let mut scan_back = start;
         while scan_back > 0 {
             scan_back -= 1;
@@ -178,6 +202,7 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usi
                     if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE) =>
                 {
                     // keep scanning over whitespace/newlines between node and comma
+                    newlines += usize::from(t.kind() == SyntaxKind::NEWLINE);
                 }
                 rowan::NodeOrToken::Token(t)
                     if matches!(
@@ -187,7 +212,9 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usi
                 {
                     past_comment = true;
                 }
-                rowan::NodeOrToken::Token(t) if past_comment && t.kind() == SyntaxKind::COMMA => {
+                rowan::NodeOrToken::Token(t)
+                    if (past_comment || newlines > 1) && t.kind() == SyntaxKind::COMMA =>
+                {
                     lone_comma = Some(scan_back);
                     break;
                 }

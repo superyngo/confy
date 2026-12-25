@@ -716,7 +716,7 @@ fn remark_member_keeps_trailing_comment() {
             path: vec![Seg::Key("a".into())],
         },
     );
-    assert_eq!(out, "{\n  // \"a\": 1  // t\n  \"b\": 2\n}\n");
+    assert_eq!(out, "{\n  // \"a\": 1 // t\n  \"b\": 2\n}\n");
 }
 
 #[test]
@@ -740,7 +740,7 @@ fn remark_multiline_member_with_trailing_roundtrips() {
     );
     assert_eq!(
         out,
-        "{\n  // \"a\": {\n  //     \"x\": 1\n  //   }  // t\n  \"b\": 2\n}\n"
+        "{\n  // \"a\": {\n  //     \"x\": 1\n  //   } // t\n  \"b\": 2\n}\n"
     );
     // …and back: comma re-forms before the restored trailing comment.
     let back = apply_str(
@@ -899,9 +899,8 @@ fn move_member_down_before_trailing_comment() {
             on_collision: OnCollision::Cancel,
         },
     );
-    // `a` is now the last member, so the splice drops its trailing comma
-    // (project rule: never emit trailing commas); it still lands before `// c`.
-    assert_eq!(out, "{\n  \"b\": 2,\n  \"a\": 1\n  // c\n}\n");
+    // The object had a trailing comma, so it keeps one.
+    assert_eq!(out, "{\n  \"b\": 2,\n  \"a\": 1,\n  // c\n}\n");
 }
 
 #[test]

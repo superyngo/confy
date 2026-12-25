@@ -125,7 +125,7 @@ fn a_json_comment_goes_with_its_row() {
     let src = "{\n  \"a\": 1, // about a\n  \"b\": 2, // about b\n  \"c\": [\n    5, // five\n    6\n  ]\n}\n";
     assert_eq!(
         mv(Json, src, &["b"], target("", 0)).unwrap(),
-        "{\n  \"b\": 2,  // about b\n  \"a\": 1,  // about a\n  \"c\": [\n    5, // five\n    6\n  ]\n}\n"
+        "{\n  \"b\": 2,  // about b\n  \"a\": 1, // about a\n  \"c\": [\n    5, // five\n    6\n  ]\n}\n"
     );
     assert_eq!(
         mv(Json, src, &["c.0"], target("c", 2)).unwrap(),
@@ -140,7 +140,7 @@ fn a_json_comment_goes_with_its_row() {
     let mixed = "{\n  \"a\": 1, /* x */ // c\n  \"b\": 2\n}\n";
     let got = mv(Json, mixed, &["b"], target("", 0)).unwrap();
     assert!(
-        got.contains("/* x */  // c\n") && !got.contains('\0'),
+        got.contains("/* x */ // c\n") && !got.contains('\0'),
         "{got}"
     );
 }

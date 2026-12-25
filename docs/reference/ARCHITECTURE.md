@@ -98,7 +98,8 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    (atomic dispatch + validate_semantics), resolve.rs (path→Target +
                    fragment serialization), fragment.rs (fragment parsing/adaptation +
                    trailing-comment extraction), container.rs (destination OBJECT/ARRAY
-                   lookup, item read-back, inline/multiline rebuild + indent detection),
+                   lookup, item read-back, one-line rebuild + indent detection), rows.rs (row
+                   edits over several lines, in place),
                    replace_delete.rs (Replace/Delete/DeleteMany), insert.rs (Insert/Move),
                    mutations.rs (Rename/Remark/EditComment/InsertComment/
                    SetTrailingComment/SetTrailingBlankLines + extent helpers),

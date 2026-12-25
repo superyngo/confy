@@ -47,9 +47,16 @@ pub(super) fn insert_all(
     // Items are MEMBER nodes (objects) or VALUE nodes (arrays), plus standalone
     // comment tokens (LINE_COMMENT / BLOCK_COMMENT). We capture them in
     // projected order — same slot ordering the TUI uses.
-    let mut items: Vec<String> = collect_items(&container);
+    // Each comes with its place in the container, a new one with none.
+    let mut items: Vec<(Option<usize>, String)> = collect_items(&container)
+        .into_iter()
+        .enumerate()
+        .map(|(i, it)| (Some(i), it))
+        .collect();
     let mut existing_keys = existing_object_keys(&container);
-    let mut at = target.index.min(items.len());
+    let old_len = items.len();
+    let old_at = target.index.min(old_len);
+    let mut at = old_at;
 
     for (fragment, suggested_key) in rows {
         // ── 3. Adapt the fragment to the destination ────────────────────────
@@ -65,8 +72,8 @@ pub(super) fn insert_all(
                         let hit = |it: &String| {
                             member_key_of_text(it).is_some_and(|k| decoded(&k) == key)
                         };
-                        at -= items[..at].iter().filter(|it| hit(it)).count();
-                        items.retain(|it| !hit(it));
+                        at -= items[..at].iter().filter(|(_, it)| hit(it)).count();
+                        items.retain(|(_, it)| !hit(it));
                     }
                     OnCollision::Rename => {
                         let written = member_key_of_text(&item).unwrap_or(key);
@@ -83,15 +90,33 @@ pub(super) fn insert_all(
         }
 
         // ── 5. Insert at the projected index ────────────────────────────────
-        items.insert(at, item);
+        items.insert(at, (None, item));
         at += 1;
     }
 
-    // ── 6. Rebuild the container as a string and splice ─────────────────────
-    let new_container_text = rebuild(&container, &items);
-
-    // Parse the rebuilt container as a full document to get a mutable node.
-    let new_container = parse_container_text(&new_container_text, is_object)?;
+    // ── 6. Write the container's new text and splice ────────────────────────
+    let new_container = if container.text().contains_char('\n') {
+        let kept: std::collections::HashSet<usize> = items.iter().filter_map(|(i, _)| *i).collect();
+        let new: Vec<String> = items
+            .into_iter()
+            .filter_map(|(i, it)| i.is_none().then_some(it))
+            .collect();
+        let text = with_rows(&container, old_at, &new);
+        let grown = parse_container_text(&text, is_object)?;
+        // The overwritten members go last, so that `old_at` still holds above.
+        let gone: Vec<usize> = (0..old_len)
+            .filter(|i| !kept.contains(i))
+            .map(|i| if i < old_at { i } else { i + new.len() })
+            .collect();
+        if gone.is_empty() {
+            grown
+        } else {
+            parse_container_text(&without_items(&grown, &gone)?, is_object)?
+        }
+    } else {
+        let items: Vec<String> = items.into_iter().map(|(_, it)| it).collect();
+        parse_container_text(&rebuild(&container, &items), is_object)?
+    };
     replace_node(&container, new_container);
     Ok(())
 }

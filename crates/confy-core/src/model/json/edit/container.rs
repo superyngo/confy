@@ -83,7 +83,7 @@ type ItemAnchor = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
 /// Sentinel separating a merged item's own text from its trailing same-line
 /// comment (see `collect_items_with_anchors`) — never appears in real JSON
 /// text, so it's safe as an internal-only marker between `collect_items*`
-/// and `rebuild_multiline`/`rebuild_inline`.
+/// and `item_lines`/`rebuild_inline`.
 pub(super) const TRAILING_MARKER: char = '\u{0}';
 
 /// Collect items (members/elements/comments) as verbatim trimmed strings, each
@@ -99,7 +99,7 @@ pub(super) const TRAILING_MARKER: char = '\u{0}';
 /// `MutTarget::index` (a projected slot index) and `items.len()` disagree by
 /// one whenever a trailing comment is present, and an insert anchored right
 /// after such a row lands between the value and its comment instead of after
-/// the whole line. `rebuild_multiline`/`rebuild_inline` un-merge via
+/// the whole line. `item_lines`/`rebuild_inline` un-merge via
 /// `split_trailing_marker` to place the comma before the comment, not after.
 pub(super) fn collect_items_with_anchors(container: &SyntaxNode) -> Vec<(String, ItemAnchor)> {
     use crate::model::json::project::is_standalone_line_comment;
@@ -197,17 +197,6 @@ pub(super) fn existing_object_keys(container: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
-/// Rebuild a MULTILINE container (object or array) from item strings.
-/// Detects indent from the first existing member and the container's own closing indent.
-pub(super) fn rebuild_multiline(container: &SyntaxNode, items: &[String]) -> String {
-    multiline_text(
-        container.kind() == SyntaxKind::OBJECT,
-        items,
-        &detect_indent(container),
-        &detect_close_indent(container),
-    )
-}
-
 /// Lay a one-line container out over several lines, indented from the line it
 /// starts on by the document's own step.
 fn spread(container: &SyntaxNode, items: &[String]) -> String {
@@ -226,17 +215,18 @@ fn spread(container: &SyntaxNode, items: &[String]) -> String {
         .find(|i| !i.is_empty())
         .unwrap_or_else(|| "  ".to_string());
     let is_object = container.kind() == SyntaxKind::OBJECT;
-    multiline_text(is_object, items, &format!("{close}{step}"), &close)
+    let content = item_lines(items, &format!("{close}{step}"), false);
+    if is_object {
+        format!("{{\n{content}\n{close}}}")
+    } else {
+        format!("[\n{content}\n{close}]")
+    }
 }
 
-fn multiline_text(
-    is_object: bool,
-    items: &[String],
-    item_indent: &str,
-    close_indent: &str,
-) -> String {
-    // Build the container content. Comments never get commas; non-comment items
-    // get a comma if the *next* non-comment item exists.
+/// `items` on lines of their own. Comments never get commas; a non-comment item gets
+/// one if there is another after it, the last one if `last_comma`.
+pub(super) fn item_lines(items: &[String], item_indent: &str, last_comma: bool) -> String {
+    let last = items.iter().rposition(|it| !is_comment_item(it));
     let mut lines: Vec<String> = Vec::new();
     for (i, item) in items.iter().enumerate() {
         if is_comment_item(item) {
@@ -252,14 +242,16 @@ fn multiline_text(
                 }
             }
         } else {
-            // Non-comment: comma if there is a later non-comment item. A
-            // merged trailing comment (see `collect_items_with_anchors`)
+            // A merged trailing comment (see `collect_items_with_anchors`)
             // must stay LAST on the line, after the comma — otherwise the
             // comma would land inside the `//` comment and vanish from the
             // real syntax.
             let (main, trailing) = split_trailing_marker(item);
-            let has_later = items[i + 1..].iter().any(|it| !is_comment_item(it));
-            let comma = if has_later { "," } else { "" };
+            let comma = if Some(i) != last || last_comma {
+                ","
+            } else {
+                ""
+            };
             match trailing {
                 Some(comment) => lines.push(format!("{item_indent}{main}{comma}  {comment}")),
                 None => lines.push(format!("{item_indent}{main}{comma}")),
@@ -267,12 +259,7 @@ fn multiline_text(
         }
     }
 
-    let content = lines.join("\n");
-    if is_object {
-        format!("{{\n{content}\n{close_indent}}}")
-    } else {
-        format!("[\n{content}\n{close_indent}]")
-    }
+    lines.join("\n")
 }
 
 /// Detect the whitespace before the closing R_BRACE or R_BRACK in a multiline container.
@@ -332,13 +319,11 @@ pub(super) fn detect_indent(container: &SyntaxNode) -> String {
     "  ".to_string()
 }
 
-/// Rebuild a container from item strings, on one line if it was on one line and
-/// nothing in `items` needs a line of its own (a `//` comment does).
+/// Rebuild a one-line container from item strings, on one line if nothing in
+/// `items` needs a line of its own (a `//` comment does).
 pub(super) fn rebuild(container: &SyntaxNode, items: &[String]) -> String {
     let needs_lines = |it: &String| it.contains(TRAILING_MARKER) || it.trim().starts_with("//");
-    if container.text().to_string().contains('\n') {
-        rebuild_multiline(container, items)
-    } else if items.iter().any(needs_lines) {
+    if items.iter().any(needs_lines) {
         spread(container, items)
     } else {
         rebuild_inline(container, items)
