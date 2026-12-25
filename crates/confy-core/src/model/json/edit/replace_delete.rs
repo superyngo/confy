@@ -145,8 +145,12 @@ fn cuts_of(
             let r = e.text_range();
             cuts.push((r.start().into(), r.end().into()));
         };
+        // A comma below the range goes first, so that the range keeps its place.
+        if let Some(i) = comma.filter(|&i| i >= end) {
+            cut(children.remove(i));
+        }
         children.drain(start..end).for_each(&mut cut);
-        if let Some(i) = comma {
+        if let Some(i) = comma.filter(|&i| i < start) {
             cut(children.remove(i));
         }
     }
@@ -157,7 +161,7 @@ fn cuts_of(
 /// comma, and the newline + indent before it, unless something else stays on its
 /// line. Its trailing comment is not included
 /// (see [`past_trailing_comment`]). The third value is the comma that ends up
-/// last when a comment or blank line, which stays, is between it and the range.
+/// first or last when a comment or blank line, which stays, is between it and the range.
 fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usize>) {
     let n = children.len();
     let mut start = node_idx;
@@ -224,6 +228,34 @@ fn item_span(children: &[Element], node_idx: usize) -> (usize, usize, Option<usi
                     break;
                 }
                 _ => break,
+            }
+        }
+        // The first row, with the commas at the start of the lines: its comma is further down.
+        if start == node_idx && lone_comma.is_none() {
+            let gap = past_trailing_comment(children, end);
+            let next = |from: usize, skip: &[SyntaxKind]| {
+                (from..n).find(|&i| !skip.contains(&children[i].kind()))
+            };
+            let blank = [SyntaxKind::WHITESPACE, SyntaxKind::NEWLINE];
+            let comments = [SyntaxKind::LINE_COMMENT, SyntaxKind::BLOCK_COMMENT];
+            let comma = next(gap, &[blank, comments].concat())
+                .filter(|&i| children[i].kind() == SyntaxKind::COMMA);
+            if let Some(comma) = comma {
+                let newlines = children[gap..comma]
+                    .iter()
+                    .filter(|e| e.kind() == SyntaxKind::NEWLINE)
+                    .count();
+                let after = next(comma + 1, &blank[..1]).unwrap_or(n);
+                let comment_between = next(gap, &blank) != Some(comma)
+                    || children
+                        .get(after)
+                        .is_some_and(|e| comments.contains(&e.kind()));
+                if newlines > 1 || comment_between {
+                    lone_comma = Some(comma);
+                } else {
+                    // The next row takes this one's place.
+                    end = after;
+                }
             }
         }
     }

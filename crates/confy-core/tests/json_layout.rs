@@ -231,11 +231,6 @@ fn an_edit_leaves_the_text_around_its_row_alone() {
         let mut context = format!("\n{src}\n{edit:?}");
         let mut got = match doc.apply(edit) {
             Ok(got) => got,
-            // B98: the first row cannot be taken out when commas start the lines.
-            Err(_) if what == 4 && src.contains(" , ") => {
-                assert_eq!(doc.serialize(), src);
-                continue;
-            }
             Err(e) => panic!("{e}{context}"),
         };
         if what == 5 {
@@ -361,4 +356,35 @@ fn overwriting_a_row_leaves_the_rest() {
         .replace("// x\n", "// x\n  \"d\": 9,\n")
         .replace("    \"d\": 4,\n", "");
     assert_eq!(after(ROWS, new), want);
+}
+
+/// With the commas at the start of the lines, the first row's comma is on the next row's line.
+#[test]
+fn the_first_row_goes_when_commas_start_the_lines() {
+    for (src, want) in [
+        (
+            "{\n    \"a\": 1\n  , \"b\": 2\n  , \"c\": 3\n}\n",
+            "{\n    \"b\": 2\n  , \"c\": 3\n}\n",
+        ),
+        (
+            "{\n    \"a\": 1 // x\n  , \"b\": 2\n}\n",
+            "{\n    \"b\": 2\n}\n",
+        ),
+        (
+            "{\n    \"a\": 1\n  ,\n    \"b\": 2\n}\n",
+            "{\n    \"b\": 2\n}\n",
+        ),
+        (
+            "{\n    \"a\": 1\n\n    // about b\n  , \"b\": 2\n}\n",
+            "{\n\n    // about b\n   \"b\": 2\n}\n",
+        ),
+        (
+            "{\n    \"a\": 1\n  , // about b\n    \"b\": 2\n}\n",
+            "{\n   // about b\n    \"b\": 2\n}\n",
+        ),
+    ] {
+        let mut doc = AnyDocument::from_str_as(src, DocFormat::Json).unwrap();
+        let path = vec![Seg::Key("a".into())];
+        assert_eq!(doc.apply(Mutation::Delete { path }).unwrap(), want, "{src}");
+    }
 }
