@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-1 row open: `B92`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+No rows open. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -57,7 +57,6 @@ below is real.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
 
 ---
 
@@ -115,7 +114,6 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 
 | ID | Closed | Finding | Closed by |
 |---|---|---|---|
-| D124 | 2026-12-24 | **The TUI event loop is one 584-line function** (was `B33`) — keys are handled in `tui/input.rs`, tested per mode; 2,400 random keys gave the same screens in the old and the new program · [audit](../audit/2026-12-23-code-audit.md) | `e28be25` |
 | D125 | 2026-12-24 | **Pasting TOML text with keys and then a `[table]` into another table hangs or crashes** — found while checking `B82`; refused with a reason | `e917cf3` |
 | D126 | 2026-12-25 | **`scripts/sync-releases-md.sh` leaves the bot's name in a local clone** (was `B93`) — the name is set for the script's own commit and rebase only; reproduced and re-checked by running the script in a throwaway clone whose remote had moved on. Not yet run in a real release | `9ecc844` |
 | D127 | 2026-12-25 | **Rewriting a TOML table or array in another form removes the blank lines around it** (was `B90`) — they stay, also after a block edit of a dotted table; every switch tried in the old and the new program | `0931ee0` |
@@ -125,3 +123,4 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 | D131 | 2026-12-25 | **Inserting `[1]` as an element of a TOML array is refused** (was `B95`) — closed without a change: only a direct call to the core can do it, and typing `[1]` in the app works | `f017cb3` |
 | D132 | 2026-12-25 | **In JSON, adding, moving or commenting out a row lays the whole object or list out again** (was `B97`) — all five edits change the text in place, and deleting the last row keeps the blank lines above it; random files check it, tried in the old and the new program as well | `5e6a719` |
 | D133 | 2026-12-25 | **In JSON with the commas at the start of the lines, the first row cannot be deleted or moved** (was `B98`) — both work, and the next row takes its place; the random test no longer skips it, tried in the old and the new program as well | `1d0b5df` |
+| D134 | 2026-12-25 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** (was `B92`) — turned off by a rule for this host only, because the switch itself covers every site of the zone; the live page no longer holds the script | `e40a90d` |

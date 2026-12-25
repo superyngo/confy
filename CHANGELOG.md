@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: close `B92`
 - docs: Web Analytics is off for the website, by a rule in Cloudflare for its host only (B92)
 - docs: close `B98`
 - fix: in JSON with the commas at the start of the lines, the first row can be deleted and moved (B98)
