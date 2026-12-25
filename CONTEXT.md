@@ -15,6 +15,7 @@ VCS: git
 | [`docs/plan/`](docs/plan/README.md) | Task-by-task implementation plans derived from a spec | No — historical | Frozen once shipped; only `Status:` changes |
 | [`docs/debug/`](docs/debug/README.md) | Handoff notes from investigations, with repro scripts | No — historical | Frozen once resolved; only `Status:` changes |
 | [`docs/audit/`](docs/audit/README.md) | Point-in-time sweeps for bugs, dead code, inconsistency | No — historical | Frozen once findings are addressed; only `Status:` changes |
+| [`docs/note/`](docs/note/README.md) | Topic knowledge true beyond this repo | Yes, for what it states | Living; corrected in place |
 | [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) | The one living record of open, pending-verification, awaiting-external, watched, and done work | Yes — for open work | Living; rows move to Done, never deleted |
 | `docs/tmp/` | Scratch, no naming or index rules; agent scratch in `docs/tmp/<agent>-scratch/` (gitignored), archives in `docs/tmp/archive/` (tracked) | No | Swept at each release: promoted, archived to `docs/tmp/archive/YYYY-MM.tar.gz`, or trashed |
 
@@ -28,7 +29,7 @@ rg -n '^Status: (Draft|Approved|In progress)' docs/{spec,plan,debug,audit}/*.md
 
 **The filename tells you which kind of file it is:** dated (`YYYY-MM-DD-kebab.md`) means a frozen
 snapshot of a judgement formed that day; undated means the content is always current — this file,
-`CHANGELOG.md`, everything in `docs/reference/`, and the one living backlog below
+`CHANGELOG.md`, everything in `docs/reference/` and `docs/note/`, and the one living backlog below
 ([ADR 0016](docs/adr/0016-living-records-are-named-by-role.md)). `docs/adr/NNNN-*.md` is frozen
 but numbered, because ADRs are cited by number.
 
