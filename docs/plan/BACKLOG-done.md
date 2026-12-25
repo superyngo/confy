@@ -125,3 +125,4 @@ Older Done rows moved verbatim from [BACKLOG.md](BACKLOG.md) (`docs.backlog-arch
 | D119 | 2026-12-24 | **The deployed site sends no CSP** (was `B41`) — the desktop app's, in `web/_headers`; tried with `wrangler dev`, online and offline · [audit](../audit/2026-12-23-code-audit.md) | `ed6d146` |
 | D120 | 2026-12-24 | **The desktop app mishandles a UTF-8 BOM** (was `B35`) — the website did as well; checked on the built macOS app, opened from the command line, changed and saved · [audit](../audit/2026-12-23-code-audit.md) | `d297a90` |
 | D121 | 2026-12-24 | **In YAML, a deeply indented comment can become text** (was `B89`) — it goes back to the column of the rows; also for a new or replaced row above it | `f6704fe` |
+| D122 | 2026-12-24 | **A row commented out right below a comment cannot be uncommented by itself** (was `B84`) — the last lines that read as rows come back. A note that itself reads as a row comes along; undo works | `81e9640` |

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: close `B97`; open `B98`, the first row of a JSON object with commas at the start of its lines
 - fix: in JSON, adding, moving or commenting out a row, and adding or editing a comment, leaves the rest of the object or list as written: blank lines, rows that share a line, indents, spaces before comments and a trailing comma. Deleting the last row keeps the blank lines above it (B97)
 - docs: record the cause of `B97`: some JSON edits lay the whole object out again
 - docs: close `B95` (no change needed) and `B96`; open `B97`, blank lines lost by JSON edits
