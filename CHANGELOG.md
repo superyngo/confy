@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: update to repo-guides 5.4.0; agents may write findings and follow-ups to the repo's files without asking first
+- docs: open `B93`, the release script leaves the bot's name in a local clone. That name is removed from this clone. Pre-change backup: `.git/config.bak-20261225` — 2026-12-25
 - docs: move 90 older Done rows from the backlog to `BACKLOG-done.md`; the 10 most recent stay
 - docs: add `docs/note/` with nine lessons from the last month, on editing user files and on shipping to hosts, and send them to the skills repo
 - docs: `B92` is decided, Web Analytics goes off in Cloudflare

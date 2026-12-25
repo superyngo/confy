@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-3 rows open: `B90`, `B91` and `B92`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+4 rows open: `B90`, `B91`, `B92` and `B93`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -60,6 +60,7 @@ below is real.
 | B90 | 2026-12-24 | 2026-12-24 | P3 | **Switching a TOML one-line table or array to sections or dotted keys with `K` removes the blank line below it** — the values and comments stay | `extend_over_newline` in `cst_edit/convert.rs` takes the whole line end, blank lines included; seen while testing `B87` | XS | The blank line is still there |
 | B91 | 2026-12-24 | 2026-12-24 | P3 | **A TOML element added behind the last one takes over that one's end-of-line comment** — only in an array with several lines inside a one-line table; nothing is lost | Seen once in the random edits of `edit_locality.rs` with another seed: `array_insert`, `cst_edit/move_paste.rs` | S | The comment stays with its element |
 | B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
+| B93 | 2026-12-25 | 2026-12-25 | P3 | **`scripts/sync-releases-md.sh` leaves the bot's name in a local clone** — it sets `user.name` and `user.email` with a plain `git config`, which stays after the script ends. A local run on 2026-08-27 (`7836bb2`, +0800) is the likely start: later local commits carry `github-actions[bot]`. The setting was removed from this clone on 2026-12-25 | `scripts/sync-releases-md.sh` | XS | The script names the bot for its own commit and rebase only; after a local run `git config --local --get-regexp '^user'` prints nothing |
 
 ---
 
