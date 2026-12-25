@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-4 rows open: `B90`, `B91`, `B92` and `B94`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+3 rows open: `B92`, `B95` and `B96`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -57,10 +57,9 @@ below is real.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B90 | 2026-12-24 | 2026-12-25 | P3 | **Rewriting a TOML table or array in another form removes the blank lines around it** — `K` between one-line, dotted, `[section]` and `[[section]]` forms, except section to dotted and one-line to multi-line array; also a block edit of a dotted table. The values and comments stay | The parser joins a line end and the blank lines after it into one `NEWLINE` token. `cst_edit/convert.rs` and `replace_dotted_table` in `dotted_table.rs` remove that whole token and write back a single line end; the section forms drop it with the section's body | S | The blank lines below the rewritten part are still there, for each of these forms |
-| B91 | 2026-12-24 | 2026-12-25 | P2 | **The end-of-line comment of a `{…}` or `[…]` element in a TOML array goes to another row or is lost** — adding an element behind it gives the comment to the new one; moving another element behind it leaves the comment on a line of its own; moving a `{…}` element within or into an array deletes its comment | The parser puts the comment inside the element for a plain value, but next to it for `{…}` and `[…]`; `detach_value_tail` in `cst_edit/move_paste.rs` looks inside only. 68 of 150 seeds of `edit_locality.rs` fail on it | S | The comment stays with its element when one is added or moved, for both kinds of element |
 | B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
-| B94 | 2026-12-25 | 2026-12-25 | P2 | **A TOML array element such as `[1]` or `["x"]` moved to the top level becomes a section header** — `a = [0, [1]]` turns into `a = [0]` and `[1]`, so the value is lost; into another array the move is refused. `[1, 2]` and `[]` move correctly | `parse_fragment_adapted` in `cst_edit/move_paste.rs` first reads the element's text as a document, and `[1]` is a valid header; found while checking `B91` | S | `[1]`, `["x"]` and `[[1]]` move like `[1, 2]` does |
+| B95 | 2026-12-25 | 2026-12-25 | P3 | **Typing `[1]` or `["x"]` as a new element of a TOML array is refused** — "a table cannot be pasted as an array element"; `[1, 2]` works. Nothing is lost | `apply_insert` in `session/inline_edit.rs` gives no `suggested_key`, so `parse_fragment_adapted` reads the text as a header; found while fixing `B94` | XS | `[1]` can be typed as an element |
+| B96 | 2026-12-25 | 2026-12-25 | P3 | **In a TOML file with Windows line ends, `K` writes the new lines with `\n`** — the file then has both kinds; it still reads the same | `cst_edit/convert.rs` builds the text with `\n`: `a = { x = 1 }\r\n` becomes `[a]\nx = 1\n`; found while fixing `B90`. Other edits that write new lines are not checked | S | The new lines end like the rest of the file |
 
 ---
 
@@ -118,9 +117,6 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 
 | ID | Closed | Finding | Closed by |
 |---|---|---|---|
-| D117 | 2026-12-24 | **A YAML key with only comments under it converts to `{}`** (was `B67`) — null, with the comments above it; refused for TOML, as an empty key is. 195 real YAML files convert as before | `4a9993c` |
-| D118 | 2026-12-24 | **`K` drops the comment at the end of the line** (was `B87`) — kept, or the switch is refused; a random test tries every offered switch. A TOML element with a comment was already refused in a one-line array | `8101553` |
-| D119 | 2026-12-24 | **The deployed site sends no CSP** (was `B41`) — the desktop app's, in `web/_headers`; tried with `wrangler dev`, online and offline · [audit](../audit/2026-12-23-code-audit.md) | `ed6d146` |
 | D120 | 2026-12-24 | **The desktop app mishandles a UTF-8 BOM** (was `B35`) — the website did as well; checked on the built macOS app, opened from the command line, changed and saved · [audit](../audit/2026-12-23-code-audit.md) | `d297a90` |
 | D121 | 2026-12-24 | **In YAML, a deeply indented comment can become text** (was `B89`) — it goes back to the column of the rows; also for a new or replaced row above it | `f6704fe` |
 | D122 | 2026-12-24 | **A row commented out right below a comment cannot be uncommented by itself** (was `B84`) — the last lines that read as rows come back. A note that itself reads as a row comes along; undo works | `81e9640` |
@@ -128,3 +124,6 @@ The 10 most recent rows; older ones are in [BACKLOG-done.md](BACKLOG-done.md).
 | D124 | 2026-12-24 | **The TUI event loop is one 584-line function** (was `B33`) — keys are handled in `tui/input.rs`, tested per mode; 2,400 random keys gave the same screens in the old and the new program · [audit](../audit/2026-12-23-code-audit.md) | `e28be25` |
 | D125 | 2026-12-24 | **Pasting TOML text with keys and then a `[table]` into another table hangs or crashes** — found while checking `B82`; refused with a reason | `e917cf3` |
 | D126 | 2026-12-25 | **`scripts/sync-releases-md.sh` leaves the bot's name in a local clone** (was `B93`) — the name is set for the script's own commit and rebase only; reproduced and re-checked by running the script in a throwaway clone whose remote had moved on. Not yet run in a real release | `9ecc844` |
+| D127 | 2026-12-25 | **Rewriting a TOML table or array in another form removes the blank lines around it** (was `B90`) — they stay, also after a block edit of a dotted table; every switch tried in the old and the new program | `0931ee0` |
+| D128 | 2026-12-25 | **The end-of-line comment of a `{…}` or `[…]` element in a TOML array goes to another row or is lost** (was `B91`) — it stays with its element; 150 seeds of the random-edit test pass, 99 failed before (31 of them because the test was too strict) | `e2a7c1f` |
+| D129 | 2026-12-25 | **A TOML array element such as `[1]` moved to the top level becomes a section header** (was `B94`) — it stays a value, cut or copied; tried in the old and the new program | `9af10bc` |
