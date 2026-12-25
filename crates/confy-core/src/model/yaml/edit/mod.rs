@@ -43,12 +43,22 @@ pub(crate) use resolve::extent_end_offset as trailing_blank_anchor;
 /// Returns the re-parsed **immutable** tree and its serialization. The mutation
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
 /// one anyway, and this re-parse already produces exactly that — so the caller
-/// commits these instead of repeating the serialize + parse.
-pub(crate) fn validate_semantics(text: String) -> Result<(SyntaxNode, String), MutateError> {
+/// commits these instead of repeating the serialize + parse. The line ends
+/// follow `before`.
+pub(crate) fn validate_semantics(
+    before: &SyntaxNode,
+    text: String,
+) -> Result<(SyntaxNode, String), MutateError> {
     let green = crate::model::yaml::parse::parse(&text).map_err(MutateError::Illegal)?;
     let reparsed = SyntaxNode::new_root(green);
-    match repeated_key(&reparsed) {
-        Some((key, _)) => Err(MutateError::Collision(key)),
+    if let Some((key, _)) = repeated_key(&reparsed) {
+        return Err(MutateError::Collision(key));
+    }
+    match crate::model::line_ends::follow(before, &reparsed, |_| false) {
+        Some(text) => {
+            let green = crate::model::yaml::parse::parse(&text).map_err(MutateError::Illegal)?;
+            Ok((SyntaxNode::new_root(green), text))
+        }
         None => Ok((reparsed, text)),
     }
 }
@@ -99,8 +109,12 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
     // Deletes cut text out of the original, so they need no mutable tree; they
     // run their own opaque check.
     let m = match m {
-        Mutation::Delete { path } => return validate_semantics(delete_many(syntax, &[path])?),
-        Mutation::DeleteMany { paths } => return validate_semantics(delete_many(syntax, &paths)?),
+        Mutation::Delete { path } => {
+            return validate_semantics(syntax, delete_many(syntax, &[path])?)
+        }
+        Mutation::DeleteMany { paths } => {
+            return validate_semantics(syntax, delete_many(syntax, &paths)?)
+        }
         m => m,
     };
     // One projection walk shared by the opaque pre-check and every variant's
@@ -141,14 +155,10 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
             target,
             on_collision,
         } => {
-            return validate_semantics(move_nodes(
-                &tree,
-                &proj,
-                &idx,
-                &sources,
-                &target,
-                on_collision,
-            )?);
+            return validate_semantics(
+                syntax,
+                move_nodes(&tree, &proj, &idx, &sources, &target, on_collision)?,
+            );
         }
         Mutation::ConvertKind { path, target } => convert_kind(&tree, &idx, &path, target)?,
         Mutation::SetTrailingComment { path, comment } => {
@@ -158,7 +168,7 @@ pub fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, String), M
             set_trailing_blank_lines(&tree, &idx, &path, n)?
         }
     }
-    validate_semantics(tree.to_string())
+    validate_semantics(syntax, tree.to_string())
 }
 
 // ── Test helpers (pub(crate) so later chunk tests can import them) ────────────

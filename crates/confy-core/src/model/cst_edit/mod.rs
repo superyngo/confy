@@ -78,7 +78,7 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             if path.is_empty() {
                 reparse_document(&toml)?
             } else if let Some(text) = replace_sections(syntax, &path, &toml)? {
-                return finish(text);
+                return finish(syntax, text);
             } else {
                 match replace_value(&tree, &path, &toml)? {
                     Some(comment) => set_trailing_comment(&tree, &path, Some(&comment))?,
@@ -91,10 +91,10 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             tree
         }
         Mutation::Delete { path } => {
-            return finish(delete_many(syntax, &[path])?);
+            return finish(syntax, delete_many(syntax, &[path])?);
         }
         Mutation::DeleteMany { paths } => {
-            return finish(delete_many(syntax, &paths)?);
+            return finish(syntax, delete_many(syntax, &paths)?);
         }
         Mutation::InsertComment { target, text } => {
             insert_comment(&tree, &target, &text)?;
@@ -114,7 +114,7 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
                 suggested_key.as_deref(),
             )?;
             if let Some(text) = text {
-                return finish(text);
+                return finish(syntax, text);
             }
             tree
         }
@@ -123,14 +123,14 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             tree
         }
         Mutation::Remark { path } => {
-            return finish(remark(syntax, &path)?);
+            return finish(syntax, remark(syntax, &path)?);
         }
         Mutation::Move {
             sources,
             target,
             on_collision,
         } => {
-            return finish(move_nodes(syntax, &sources, &target, on_collision)?);
+            return finish(syntax, move_nodes(syntax, &sources, &target, on_collision)?);
         }
         Mutation::ConvertKind { path, target } => {
             convert_kind(&tree, &path, target)?;
@@ -147,21 +147,31 @@ pub(crate) fn apply(syntax: &SyntaxNode, m: Mutation) -> Result<(SyntaxNode, Str
             reparse_document(&crate::model::blank_lines::splice(&text, end, n))?
         }
     };
-    finish(result.to_string())
+    finish(syntax, result.to_string())
 }
 
 /// Validate an edited document's text and hand back the normalized tree with it.
 /// Besides the syntax, no key may be defined twice ([`check_keys`]): that catches
 /// what the targeted checks before an edit can't see, such as a whole-document
-/// `$EDITOR` rewrite that brings in a second `[a]`.
-fn finish(text: String) -> Result<(SyntaxNode, String), MutateError> {
+/// `$EDITOR` rewrite that brings in a second `[a]`. The line ends follow `before`,
+/// but not in a multi-line string, where they are part of the value.
+fn finish(before: &SyntaxNode, text: String) -> Result<(SyntaxNode, String), MutateError> {
     let parse = crate::model::toml_parse::parse(&text);
     if let Some(e) = parse.errors.first() {
         return Err(MutateError::Illegal(e.to_string()));
     }
     let syntax = parse.into_syntax();
     check_keys(&syntax).map_err(|(e, _)| e)?;
-    Ok((syntax, text))
+    let in_string = |k| {
+        matches!(
+            k,
+            SyntaxKind::MULTI_LINE_STRING | SyntaxKind::MULTI_LINE_STRING_LITERAL
+        )
+    };
+    match crate::model::line_ends::follow(before, &syntax, in_string) {
+        Some(text) => Ok((crate::model::toml_parse::parse(&text).into_syntax(), text)),
+        None => Ok((syntax, text)),
+    }
 }
 
 /// Serialize the node at `path` as a standalone fragment (clipboard / `$EDITOR`).

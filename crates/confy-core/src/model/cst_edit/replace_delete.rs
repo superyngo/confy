@@ -1494,8 +1494,8 @@ fn commented_lines(raw: &str, apart: bool) -> String {
     let commented: String = body
         .split('\n')
         .map(|l| {
-            if l.is_empty() {
-                "#".to_string()
+            if matches!(l, "" | "\r") {
+                format!("#{l}")
             } else {
                 format!("# {l}")
             }

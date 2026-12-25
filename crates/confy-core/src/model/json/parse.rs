@@ -212,7 +212,7 @@ pub(crate) fn lex(src: &str) -> Vec<Lexeme> {
             }
             b'/' if b.get(i + 1) == Some(&b'/') => {
                 i += 2;
-                while i < b.len() && b[i] != b'\n' {
+                while i < b.len() && b[i] != b'\n' && !b[i..].starts_with(b"\r\n") {
                     i += 1;
                 }
                 LINE_COMMENT

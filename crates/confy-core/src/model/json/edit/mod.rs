@@ -35,7 +35,8 @@ use crate::model::node::Seg;
 /// Returns the re-parsed **immutable** tree and its serialization. The mutation
 /// runs on a `clone_for_update` tree that must be normalized back to an immutable
 /// one anyway, and this re-parse already produces exactly that — so the caller
-/// commits these instead of repeating the serialize + parse.
+/// commits these instead of repeating the serialize + parse. The line ends
+/// follow `before`.
 fn validate_semantics(
     before: &SyntaxNode,
     text: String,
@@ -51,7 +52,13 @@ fn validate_semantics(
             }
         }
     }
-    Ok((reparsed, text))
+    match crate::model::line_ends::follow(before, &reparsed, |_| false) {
+        Some(text) => {
+            let green = crate::model::json::parse::parse(&text).map_err(MutateError::Illegal)?;
+            Ok((SyntaxNode::new_root(green), text))
+        }
+        None => Ok((reparsed, text)),
+    }
 }
 
 /// Per key, how many members come after another one of that key in their object.

@@ -126,6 +126,10 @@ validated). Validation's serialize + re-parse doubles as the normalization back 
 tree, so `apply` returns `(SyntaxNode, String)` and the caller commits both — one serialize and
 one parse per mutation, not two. KIND tags are the KIND-column vocabulary.
 
+The edits write `\n`. In a file that had only `\r\n` line ends, that last step turns them into
+`\r\n` and parses once more (`model/line_ends.rs`). The text of a TOML multi-line string is left
+alone, since it is part of the value; a file with both line ends stays as it is.
+
 **Never traverse a mutable tree while a whole-document index is alive.** This is a hard
 performance invariant of the TOML backend, not a style preference. `clone_for_update` gives
 rowan's *mutable* representation, where a parent finds a child by scanning its **live**

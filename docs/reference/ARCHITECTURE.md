@@ -60,6 +60,7 @@ crates/confy-core/src/   headless core — pure, no terminal/UI/`tempfile` runti
                    runs — later spans cut in reverse document order, the replacement text
                    inserted at the first, then committed as one `Replace { path: [] }`;
                    without_added_break takes off the line break an editor added
+    line_ends.rs   keeps Windows line ends in a file that has only those, for all three backends
     kind_label.rs  align_options: the one `"<name>  <sample>"` picker-label format, name column
                    padded in display cells (unicode-width, so a translated CJK name still lines
                    up). Used by all three backends' kind_options AND the datetime type picker

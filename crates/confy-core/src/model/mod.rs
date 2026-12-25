@@ -9,6 +9,7 @@ pub(crate) mod cuts;
 pub mod document;
 pub mod json;
 pub(crate) mod kind_label;
+pub(crate) mod line_ends;
 pub mod node;
 pub(crate) mod slot;
 pub mod text_range;
