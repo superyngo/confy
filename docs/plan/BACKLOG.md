@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-Two rows open, both about publishing, opened after v1.4.1. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+Three rows open, all about publishing, opened after v1.4.1. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -59,6 +59,7 @@ below is real.
 |---|---|---|---|---|---|---|---|
 | B99 | 2026-12-25 | 2026-12-25 | P2 | Publishing the VS Code extension stops on **2027-01-27**: `VSCE_PAT` is a global Azure DevOps token, a kind Microsoft retires on that day | `.github/workflows/publish-vscode.yml`; [VS Code docs](https://code.visualstudio.com/api/working-with-extensions/publishing-extension); steps in `publishing-platform-stores` 1.3.0, VS Marketplace reference, §Moving from tokens | S | The owner registers trusted publishers at the Marketplace and Open VSX; one release is published with `vsce publish --oidc` and `ovsx publish --trusted-publishing`; then both tokens are deleted and `docs/reference/VSCODE.md` is updated |
 | B100 | 2026-12-25 | 2026-12-25 | P3 | Release workflow, behind `create-release-workflow` 1.4.0: every job may write (`contents: write`, `actions: write`); actions are pinned by tag only; the gnu builds run on `ubuntu-latest` and ask for glibc 2.39, so they do not start on Debian 12 or Ubuntu 22.04; the musl files do not have this limit | `.github/workflows/release.yml`; the published v1.4.0 x86_64 gnu binary asks for `GLIBC_2.39` (`readelf --version-info`), which Debian 12 (2.36) and Ubuntu 22.04 (2.35) lack; start failure seen with another tool built the same way | S | gnu legs name their image and check their glibc; the release text names the musl file first; only the publish job may write; actions pinned to commits |
+| B101 | 2026-12-25 | 2026-12-25 | P3 | The Microsoft Store upload never compares the package with `tag`: a wrong `run_id` sends the package of another release, or the `0.0.0.0` of a dry run, and `RELEASES.md` then names `tag` as the live version. There is no dry run | `.github/workflows/publish-msstore.yml`: `inputs.tag` is used only by the last step, `sync-releases-md.sh`; `release.yml` packs `X.Y.Z.0` for a tag, a pre-release tag included, and `0.0.0.0` otherwise. Template: `publish-msstore` v4 in `publishing-platform-stores` 1.6.0; its check step was run on Windows with the real v1.4.1 package | S | The workflow stops before sign-in when the version in the package is not `X.Y.Z.0` of `tag`; a `dry_run` input signs in and submits nothing; one dry run passes and one with a wrong `tag` stops |
 
 ---
 
