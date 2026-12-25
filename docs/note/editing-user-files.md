@@ -11,7 +11,7 @@ the edited row stays as it was, then exposed further faults in moves and row edi
 `d8d64c6`). Values are also compared with parsers the project did not write. A shape the generator
 never makes stays hidden: later faults came to light only once it was widened.
 
-- Sent (2026-12-25) → wens-dev-principles: new `debug` principle, random edits with a locality check beside round-trip tests
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `debug.beyond-one-step`
 
 ### 2. An action on several items is one edit
 
@@ -21,7 +21,7 @@ the wrong array elements went in 3 of 12 runs, and a failure halfway left change
 know about. As one edit, a failure changes nothing, and deleting 200 of 8,000 JSON rows takes 0.03 s
 instead of 210 s (`bdaceec`; the same for moves in `4c0061f`).
 
-- Sent (2026-12-25) → wens-dev-principles: new principle; `ui.reorder-index` covers only the index shift
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `ui.batch-one-edit`
 
 ### 3. A condition that edits rely on is checked when the file opens
 
@@ -31,7 +31,7 @@ with the place named (`cdc4f6d`, `e508691`). Where such a file is allowed, as in
 an address of its own, and an edit is refused only if it adds a violation. Before, the repeat that
 was already there made every edit elsewhere fail (`a0e60a3`).
 
-- Sent (2026-12-25) → wens-dev-principles: new principle, near `debug.no-silent-partial`
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `files.valid-on-open`
 
 ### 4. Saving a file has a contract
 
@@ -49,7 +49,7 @@ Each part was a separate data-loss fault:
 Not tested: closing the window on Windows. Quitting from the macOS Dock or logging out still does not
 ask.
 
-- Sent (2026-12-25) → wens-dev-principles: new `ui` principle; `typed-text.md` covers fields, not files
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `files.save-contract`; the shared question in `typed-text.md` §2
 
 ### 5. A late answer applies only to the document that asked for it
 
@@ -58,7 +58,7 @@ arrived while a pop-up was open wiped the text typed in it (`687e281`). A save t
 marked a document opened meanwhile as saved (`350f726`). Tie each request to the document or session
 that made it, drop the answer when that is gone, and never refill a form that is open.
 
-- Sent (2026-12-25) → wens-dev-principles: new principle on answers that outlive their document
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `ui.late-answer`
 
 ## Cases
 

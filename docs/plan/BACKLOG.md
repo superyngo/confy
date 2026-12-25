@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-No rows open. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+Two rows open, both about publishing, opened after v1.4.1. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -57,6 +57,8 @@ below is real.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B99 | 2026-12-25 | 2026-12-25 | P2 | Publishing the VS Code extension stops on **2027-01-27**: `VSCE_PAT` is a global Azure DevOps token, a kind Microsoft retires on that day | `.github/workflows/publish-vscode.yml`; [VS Code docs](https://code.visualstudio.com/api/working-with-extensions/publishing-extension); steps in `publishing-platform-stores` 1.3.0, VS Marketplace reference, §Moving from tokens | S | The owner registers trusted publishers at the Marketplace and Open VSX; one release is published with `vsce publish --oidc` and `ovsx publish --trusted-publishing`; then both tokens are deleted and `docs/reference/VSCODE.md` is updated |
+| B100 | 2026-12-25 | 2026-12-25 | P3 | Release workflow, behind `create-release-workflow` 1.4.0: every job may write (`contents: write`, `actions: write`); actions are pinned by tag only; the gnu builds run on `ubuntu-latest` and ask for glibc 2.39, so they do not start on Debian 12 or Ubuntu 22.04; the musl files do not have this limit | `.github/workflows/release.yml`; the published v1.4.0 x86_64 gnu binary asks for `GLIBC_2.39` (`readelf --version-info`), which Debian 12 (2.36) and Ubuntu 22.04 (2.35) lack; start failure seen with another tool built the same way | S | gnu legs name their image and check their glibc; the release text names the musl file first; only the publish job may write; actions pinned to commits |
 
 ---
 

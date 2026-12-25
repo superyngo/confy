@@ -14,7 +14,7 @@ item that closes the window reaches the handler. The window then needs `core:win
 `core:window:allow-destroy` (`8b518ef`). Quitting from the macOS Dock still ends the process without
 asking.
 
-- Sent (2026-12-25) → rust-crossplatform-app: Tauri section of the platform practices
+- Absorbed (2026-12-25): rust-crossplatform-app 1.2.0 `platform-practices.md`, Desktop (Tauri v2)
 
 ### 2. A service worker stores a redirected page as a plain copy
 
@@ -24,7 +24,7 @@ back to the stored file. The start-up scripts were missing from the stored files
 fails when a page loads a file that is not stored (`09f5840`). Checked offline with `wrangler dev`,
 which redirects like the host, and on the live site after v1.4.0.
 
-- Sent (2026-12-25) → rust-crossplatform-app: web section of the platform practices
+- Absorbed (2026-12-25): rust-crossplatform-app 1.2.0 `platform-practices.md`, Web (wasm)
 
 ### 3. An edit from a VS Code webview carries the text it started from
 
@@ -33,7 +33,7 @@ reach it after a delay. Applied as a whole, that edit undid what was typed besid
 merges it into the newer document, and a change in the same place keeps the file and offers the other
 version (`c38495b`). The merge is textual, so two separate edits can still add the same key.
 
-- Sent (2026-12-25) → rust-crossplatform-app: VS Code section of the platform practices
+- Absorbed (2026-12-25): rust-crossplatform-app 1.2.0 `platform-practices.md`, VS Code extension
 
 ### 4. The publish job needs a test job
 
@@ -42,7 +42,7 @@ last Rust CI run. No release path ran the tests, so nothing would have stopped a
 workflow now runs the same checks as CI, through a shared action, and publishing needs them
 (`fe6fc8e`). An audit of a pipeline also lists disabled workflows: `gh workflow list --all`.
 
-- Sent (2026-12-25) → create-release-workflow: correction, test runs are listed as an optional extra; add disabled CI to the audit
+- Absorbed (2026-12-25): create-release-workflow 1.4.0 §Workflow Requirements, §Audit
 
 ## Cases
 
