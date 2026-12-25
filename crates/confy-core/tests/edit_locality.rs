@@ -190,7 +190,9 @@ fn random_edits(format: DocFormat, seed: u64) {
             let rows = |shape: String| {
                 let mut rows: Vec<String> = shape.lines().map(str::to_string).collect();
                 if format == Toml {
-                    rows.retain(|r| r.contains(|c: char| c.is_ascii_digit()));
+                    // Every value has a digit; a key can have one too.
+                    let value = |r: &str| r.split_once('=').map_or(r, |(_, v)| v).to_string();
+                    rows.retain(|r| value(r).contains(|c: char| c.is_ascii_digit()));
                     rows.sort();
                 }
                 rows

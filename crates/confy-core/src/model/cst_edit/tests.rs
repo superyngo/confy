@@ -2692,6 +2692,78 @@ fn move_nested_array_scalar_into_table_keeps_placeholder() {
 }
 
 #[test]
+fn an_element_keeps_its_comment_when_others_come_or_go() {
+    let k = |s: &str| Seg::Key(s.into());
+    for v in ["{ x = 1 }", "{}", "[1, 2]", "[]", "5"] {
+        let src = format!("a = [\n  0, # one\n  {v} # two\n]\nb = [\n  7,\n]\n");
+        let to = |parent: &str, index| InsTarget {
+            parent: vec![k(parent)],
+            index,
+        };
+        let mv = |from, target| Mutation::Move {
+            sources: vec![vec![k("a"), Seg::Index(from)]],
+            target,
+            on_collision: OnCollision::Cancel,
+        };
+        let add = |index, fragment: &str| Mutation::Insert {
+            target: to("a", index),
+            fragment: fragment.into(),
+            on_collision: OnCollision::Cancel,
+            suggested_key: None,
+        };
+        let b = "b = [\n  7,\n]\n";
+        let cases = [
+            (
+                add(2, "9"),
+                format!("a = [\n  0, # one\n  {v}, # two\n  9\n]\n{b}"),
+            ),
+            (
+                add(2, "9 # new"),
+                format!("a = [\n  0, # one\n  {v}, # two\n  9 # new\n]\n{b}"),
+            ),
+            (
+                add(2, "{ y = 1 } # new"),
+                format!("a = [\n  0, # one\n  {v}, # two\n  {{ y = 1 }} # new\n]\n{b}"),
+            ),
+            (
+                mv(0, to("a", 2)),
+                format!("a = [\n  {v}, # two\n  0 # one\n]\n{b}"),
+            ),
+            (
+                mv(1, to("a", 0)),
+                format!("a = [\n  {v}, # two\n  0, # one\n]\n{b}"),
+            ),
+            (
+                mv(1, to("b", 1)),
+                format!("a = [\n  0, # one\n]\nb = [\n  7,\n  {v}, # two\n]\n"),
+            ),
+        ];
+        for (edit, want) in cases {
+            let mut d = doc(&src);
+            let what = format!("{edit:?}");
+            d.apply(edit).unwrap();
+            assert_eq!(d.serialize(), want, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_commented_element_does_not_go_into_an_array_on_one_line() {
+    let src = "a = [\n  { x = 1 }, # two\n]\nb = [7]\n";
+    let mut d = doc(src);
+    let got = d.apply(Mutation::Move {
+        sources: vec![vec![Seg::Key("a".into()), Seg::Index(0)]],
+        target: InsTarget {
+            parent: vec![Seg::Key("b".into())],
+            index: 1,
+        },
+        on_collision: OnCollision::Cancel,
+    });
+    assert!(matches!(got, Err(MutateError::Illegal(_))), "{got:?}");
+    assert_eq!(d.serialize(), src);
+}
+
+#[test]
 fn move_element_into_array_stays_bare() {
     let s = move_elem(
         "arr = [{ foo = 1 }]\nbrr = [9]\n",

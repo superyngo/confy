@@ -815,6 +815,7 @@ pub(crate) fn array_insert(
         .descendants()
         .find(|n| n.kind() == SyntaxKind::VALUE)
         .ok_or_else(|| MutateError::Fragment("fragment has no value".into()))?;
+    let mut new_tail = detach_value_tail(&new_val);
     new_val.detach();
 
     let els: Vec<_> = arr.children_with_tokens().collect();
@@ -832,7 +833,6 @@ pub(crate) fn array_insert(
     let own_line = trivia_tokens("\n");
     // The element's own `#` comment goes after its comma, and needs the rest of
     // the line, which a one-line array does not have.
-    let mut new_tail = detach_value_tail(&NodeOrToken::Node(new_val.clone()));
     if !is_commented(&new_tail) {
         new_tail.clear();
     } else if !arr.to_string().contains('\n') {
@@ -881,7 +881,7 @@ pub(crate) fn array_insert(
         // VALUE put the separator behind that space (`[ 1 , 9]`), or inside the
         // comment. Move it out: a comment stays with its element, after the comma;
         // padding goes after the new element, where it belongs (`[ 1, 9 ]`).
-        let tail = detach_value_tail(&els[last]);
+        let tail = els[last].as_node().map_or(vec![], detach_value_tail);
         let (mut ins, pad) = if is_commented(&tail) {
             let lead = match lead.contains('\n') {
                 true => lead,
@@ -898,8 +898,9 @@ pub(crate) fn array_insert(
             ins.extend(pad);
         } else {
             ins.extend(new_tail);
-            if els
-                .get(last + 1)
+            if arr
+                .children_with_tokens()
+                .nth(last + 1)
                 .is_none_or(|e| e.kind() != SyntaxKind::NEWLINE)
             {
                 ins.extend(own_line);
@@ -1028,17 +1029,28 @@ fn array_element_lead(arr: &SyntaxNode) -> String {
 
 /// Detach and return what taplo baked onto the **end** of a `VALUE` node: the
 /// padding between the last element and the `]`, or that element's `#` comment and
-/// the space before it. Empty for every value that has none.
-fn detach_value_tail(el: &taplo::syntax::SyntaxElement) -> Vec<taplo::syntax::SyntaxElement> {
-    let NodeOrToken::Node(value) = el else {
-        return vec![];
-    };
+/// the space before it. The comment of an array or inline table is not in its node
+/// but next to it. Empty for every value that has none.
+fn detach_value_tail(value: &SyntaxNode) -> Vec<taplo::syntax::SyntaxElement> {
     let kids: Vec<taplo::syntax::SyntaxElement> = value.children_with_tokens().collect();
     let keep = kids
         .iter()
         .rposition(|c| !matches!(c, NodeOrToken::Token(t) if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)))
         .map_or(0, |i| i + 1);
-    let pad = kids[keep..].to_vec();
+    let mut pad = kids[keep..].to_vec();
+    if pad.is_empty() {
+        let after: Vec<_> = value
+            .siblings_with_tokens(Direction::Next)
+            .skip(1)
+            .collect();
+        let next = after
+            .iter()
+            .position(|e| e.kind() != SyntaxKind::WHITESPACE)
+            .filter(|&i| after[i].kind() == SyntaxKind::COMMENT);
+        if let Some(comment) = next {
+            pad = after[..=comment].to_vec();
+        }
+    }
     for p in &pad {
         p.detach();
     }
