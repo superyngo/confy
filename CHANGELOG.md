@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: causes found for `B90` and `B91`, both wider than first noted; open `B94`, a nested array that turns into a section header when moved
 - docs: close `B93` as `D126`
 - fix(ci): `scripts/sync-releases-md.sh` uses the bot's name for its own commit only; run locally, it no longer changes who later commits are from (B93)
 - docs: update to repo-guides 5.4.0; agents may write findings and follow-ups to the repo's files without asking first

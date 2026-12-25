@@ -42,7 +42,7 @@ moves them), **Watching** (no action planned, each with the trigger that would c
 
 ## Open
 
-3 rows open: `B90`, `B91` and `B92`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
+4 rows open: `B90`, `B91`, `B92` and `B94`. All 40 findings (`B3`–`B42`) of the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md) are closed; its evidence labels say
 which were reproduced and which only traced in code. Its step 1 closed as Done (now in [BACKLOG-done.md](BACKLOG-done.md)) `D36`–`D45`, step 2 as `D46`–`D47`,
 step 3 as `D48`–`D49` (C2 with M5) and `D54`–`D56` (H7, H12, M9), and step 4 as `D57`–`D61` and `D65` (H2, C3, H1, M15, C4, H4).
 
@@ -57,9 +57,10 @@ below is real.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B90 | 2026-12-24 | 2026-12-24 | P3 | **Switching a TOML one-line table or array to sections or dotted keys with `K` removes the blank line below it** — the values and comments stay | `extend_over_newline` in `cst_edit/convert.rs` takes the whole line end, blank lines included; seen while testing `B87` | XS | The blank line is still there |
-| B91 | 2026-12-24 | 2026-12-24 | P3 | **A TOML element added behind the last one takes over that one's end-of-line comment** — only in an array with several lines inside a one-line table; nothing is lost | Seen once in the random edits of `edit_locality.rs` with another seed: `array_insert`, `cst_edit/move_paste.rs` | S | The comment stays with its element |
+| B90 | 2026-12-24 | 2026-12-25 | P3 | **Rewriting a TOML table or array in another form removes the blank lines around it** — `K` between one-line, dotted, `[section]` and `[[section]]` forms, except section to dotted and one-line to multi-line array; also a block edit of a dotted table. The values and comments stay | The parser joins a line end and the blank lines after it into one `NEWLINE` token. `cst_edit/convert.rs` and `replace_dotted_table` in `dotted_table.rs` remove that whole token and write back a single line end; the section forms drop it with the section's body | S | The blank lines below the rewritten part are still there, for each of these forms |
+| B91 | 2026-12-24 | 2026-12-25 | P2 | **The end-of-line comment of a `{…}` or `[…]` element in a TOML array goes to another row or is lost** — adding an element behind it gives the comment to the new one; moving another element behind it leaves the comment on a line of its own; moving a `{…}` element within or into an array deletes its comment | The parser puts the comment inside the element for a plain value, but next to it for `{…}` and `[…]`; `detach_value_tail` in `cst_edit/move_paste.rs` looks inside only. 68 of 150 seeds of `edit_locality.rs` fail on it | S | The comment stays with its element when one is added or moved, for both kinds of element |
 | B92 | 2026-12-25 | 2026-12-25 | P3 | **The website's CSP blocks the visitor statistics that Cloudflare adds to the page** — the site works, but the script `static.cloudflareinsights.com/beacon.min.js` does not run and the browser console shows an error | Seen on the live site after v1.4.0; `web/_headers` | XS | Decided 2026-12-25: the owner turns Web Analytics off in Cloudflare, which also fits the privacy policy. Done when the live page no longer holds the script |
+| B94 | 2026-12-25 | 2026-12-25 | P2 | **A TOML array element such as `[1]` or `["x"]` moved to the top level becomes a section header** — `a = [0, [1]]` turns into `a = [0]` and `[1]`, so the value is lost; into another array the move is refused. `[1, 2]` and `[]` move correctly | `parse_fragment_adapted` in `cst_edit/move_paste.rs` first reads the element's text as a document, and `[1]` is a valid header; found while checking `B91` | S | `[1]`, `["x"]` and `[[1]]` move like `[1, 2]` does |
 
 ---
 
