@@ -3,7 +3,7 @@
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
 `AGENTS.md`, `CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
 
-Guide: repo-guides 5.4.0
+Guide: repo-guides 5.6.1
 Profile: dev
 VCS: git
 
@@ -45,6 +45,14 @@ items **blocked on a person or third party**, **watched** conditions each with t
 that would reopen them, and every **deliberately deferred dependency decision**
 ([`development.md`](docs/reference/development.md) §Known Risks and `ARCHITECTURE.md`
 §Dependency surface link there rather than restate it).
+
+## Skills
+
+### Development skills
+
+| Skill | Checked against | Date | Covers here |
+|---|---|---|---|
+| `wens-dev-principles` | unknown | — | `ui` rules: interface behavior (§Conventions) |
 
 ## Reading order
 
