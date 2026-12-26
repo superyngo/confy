@@ -56,8 +56,8 @@ that would reopen them, and every **deliberately deferred dependency decision**
 4. [`docs/adr/README.md`](docs/adr/README.md) — why the shape is what it is.
 5. `AGENTS.md` — the conduct index and the repo rules; build/test commands and the release
    process are in [`docs/reference/development.md`](docs/reference/development.md).
-6. `CHANGELOG.md` — what changed recently (`[Unreleased]` + the current series; earlier series
-   are archived under [`docs/reference/changelog/`](docs/reference/changelog/README.md)).
+6. `CHANGELOG.md`: the three most recent `### YYYY-MM-DD` days — what changed recently (earlier
+   series are archived under [`docs/reference/changelog/`](docs/reference/changelog/README.md)).
 7. [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) — open work, pending verification, and
    watched conditions.
 
