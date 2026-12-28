@@ -128,3 +128,4 @@ Older Done rows moved verbatim from [BACKLOG.md](BACKLOG.md) (`docs.backlog-arch
 | D122 | 2026-12-24 | **A row commented out right below a comment cannot be uncommented by itself** (was `B84`) — the last lines that read as rows come back. A note that itself reads as a row comes along; undo works | `81e9640` |
 | D123 | 2026-12-24 | **Moving or pasting a very large TOML table is slow** (was `B82`) — 0.1 s instead of 1.1 s for 3,200 sections; about 54,000 random edits give the same result as before | `40c3228` |
 | D124 | 2026-12-24 | **The TUI event loop is one 584-line function** (was `B33`) — keys are handled in `tui/input.rs`, tested per mode; 2,400 random keys gave the same screens in the old and the new program · [audit](../audit/2026-12-23-code-audit.md) | `e28be25` |
+| D125 | 2026-12-24 | **Pasting TOML text with keys and then a `[table]` into another table hangs or crashes** — found while checking `B82`; refused with a reason | `e917cf3` |

@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-28
+
+- docs: check the open backlog rows again; open `B102` (the privacy link of the Microsoft Store listing is dead) and close the pending Store check of the MSIX package as `D135`
+
 ### 2026-12-26
 
 - docs: update to repo-guides 5.7.1 (version stamps only; `docs.rewrite-compare` and `docs.adapted-source` apply to later changes)
