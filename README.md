@@ -84,10 +84,11 @@ audits in `docs/spec/`, `docs/plan/`, `docs/debug/`, `docs/audit/`.
 The same web UI ships as a native desktop app (Tauri shell, `crates/confy-tauri`) with
 native open/save dialogs, in-place writes, and CLI-arg file open. Releases include:
 
-- **macOS**: `confy-desktop-macos-aarch64.dmg` (Apple Silicon only — the Intel runner takes
-  ~33 minutes per build, so the x86_64 desktop bundle was dropped in v0.12.2; the `confy` TUI
-  binary is still built for both). Unsigned/un-notarized — on first
-  launch macOS blocks it; right-click → Open (or `xattr -cr /Applications/confy.app`).
+- **macOS**: not built for now; the last one is `confy-desktop-macos-aarch64.dmg` of
+  [v1.4.1](https://github.com/superyngo/confy/releases/tag/v1.4.1) (Apple Silicon only). The
+  `confy` TUI binary is still built for Apple Silicon and Intel. The `.dmg` is
+  unsigned/un-notarized — on first launch macOS blocks it; right-click → Open (or
+  `xattr -cr /Applications/confy.app`).
 - **Windows**: `confy-desktop-windows-x86_64.exe` — portable, no install (the UI is embedded
   in the binary; requires the WebView2 runtime, preinstalled on Win11 and near-universal on
   Win10). Unsigned, so SmartScreen shows an "unknown publisher" warning: More info → Run anyway.

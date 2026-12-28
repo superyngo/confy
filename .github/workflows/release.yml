@@ -229,13 +229,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Off since 2026-12-28 (BACKLOG.md W10). The macOS steps below are
+          # kept: uncomment these lines to build the .dmg again.
           # No x86_64-apple-darwin desktop build: the Intel runner takes ~33
           # minutes for the wasm+Tauri release build (vs ~9 for aarch64) and
           # Apple-silicon Macs run the aarch64 .dmg natively.
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            kind: macos
-            arch: aarch64
+          # - target: aarch64-apple-darwin
+          #   os: macos-latest
+          #   kind: macos
+          #   arch: aarch64
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             kind: windows
@@ -362,6 +364,7 @@ jobs:
       # The .dmg is ad-hoc signed, not notarized (no Apple Developer ID), so a
       # downloaded copy is quarantined and Gatekeeper reports it as "damaged".
       - name: Append macOS Gatekeeper note
+        if: hashFiles('artifacts/*.dmg') != ''
         run: |
           cat >> TAG_BODY.md <<'EOF'
 
