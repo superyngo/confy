@@ -300,11 +300,14 @@ that manual clicking can miss.
 Publisher/namespace is **`wenanlin`** on both registries — Open VSX requires its
 namespace to match `package.json`'s `publisher` field, so the two can't diverge without
 maintaining separate IDs. `.github/workflows/publish-vscode.yml` (dispatched by
-`publish-gate.yml` after `release.yml` succeeds on an app `v*.*.*` tag) builds, packages, and publishes to both from two repo secrets:
-`VSCE_PAT` (Azure DevOps PAT, org scope "All accessible organizations", Marketplace →
-Manage; the org lives at `dev.azure.com/wenanlin`) and `OVSX_PAT` (Open VSX access
+`publish-gate.yml` after `release.yml` succeeds on an app `v*.*.*` tag) builds, packages, and publishes to both.
+The VS Marketplace uses trusted publishing (`vsce publish --oidc`): a policy at
+<https://marketplace.visualstudio.com/manage> (publisher → *Trusted Publishing*) names the repo
+and the file `publish-vscode.yml`, so renaming that file or giving its job an `environment:`
+stops publishing until the policy is changed. Open VSX uses the repo secret `OVSX_PAT` (access
 token — requires the account to have signed the Eclipse Foundation Open VSX Publisher
-Agreement, which itself requires an Eclipse Foundation account with GitHub linked). A
+Agreement, which itself requires an Eclipse Foundation account with GitHub linked); it takes a
+trusted publisher only from the owner of a verified namespace, which `wenanlin` is not yet. A
 freshly published version isn't visible immediately: VS Marketplace shows "Verifying"
 until its malware scan clears, and Open VSX activates asynchronously — both normally
 within minutes. Release steps: `editors/vscode/README.md` § Publishing a new version.

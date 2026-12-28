@@ -20,7 +20,8 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: write # sync-releases-md.sh pushes to main
+  id-token: write # trusted publishing to the VS Marketplace
 
 jobs:
   publish:
@@ -66,13 +67,15 @@ jobs:
           name: confy-vscode-vsix
           path: editors/vscode/confy-vscode.vsix
 
+      # No token: the Marketplace trusts this file name of this repo. Renaming
+      # the file or adding an `environment:` to the job breaks that.
       - name: Publish to VS Marketplace
         if: ${{ inputs.dry_run != true }}
         working-directory: editors/vscode
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx vsce publish --packagePath confy-vscode.vsix
+        run: npx vsce publish --oidc --packagePath confy-vscode.vsix
 
+      # Still a token: Open VSX takes a trusted publisher only from the owner
+      # of a verified namespace (B99).
       - name: Publish to Open VSX
         if: ${{ inputs.dry_run != true }}
         working-directory: editors/vscode

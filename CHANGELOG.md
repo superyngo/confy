@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-28
 
+- build(ci): the VS Code extension is published to the VS Marketplace without a stored token, which stops working on 2027-01-27; Open VSX keeps its token until its namespace is verified (B99)
 - fix(ci): the Linux `gnu` files run on Ubuntu 22.04 and Debian 12: they needed glibc 2.39 and now need at most 2.35, which the build checks. The release page recommends the `musl` file, which runs on any Linux. In the release workflow only the publish job may write, and all workflows use actions pinned to commits (B100)
 - build(ci): the Microsoft Store upload stops when the version in the package is not the tag's, and has a dry run that submits nothing; `msstore` goes from v0.3.9 to v0.4.5 (B101)
 - docs: check the open backlog rows again; open `B102` (the privacy link of the Microsoft Store listing is dead) and close the pending Store check of the MSIX package as `D135`
