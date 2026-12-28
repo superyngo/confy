@@ -51,6 +51,13 @@ so a tag with a failing test publishes nothing. It does not run `cargo audit`: a
 up in Rust CI without blocking a release. `gh workflow run release.yml` is a dry run: it tests and
 builds every artifact and publishes nothing.
 
+Only its publish job may write to the repo. The two `linux-gnu` builds run on `ubuntu-22.04`, and a
+step fails the build when the binary needs a newer glibc than `GLIBC_FLOOR` (2.35), the version the
+release text names. When GitHub removes that image, move to the next one and raise `GLIBC_FLOOR`.
+
+Every action, in the workflows and in `.github/actions/`, is pinned to a commit with its version in
+a comment: a tag can be moved to other code. Nothing updates the pins by itself.
+
 ## Release process
 
 **Three version files + CHANGELOG must all move together for every release** —
