@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-28
 
+- docs: close `B102` as `D138`: the Microsoft Store listing links to the live privacy page
 - docs: close `B100` and `B101` as `D136` and `D137`; what only a real release can prove is under Pending verification
 - build(ci): releases no longer include the macOS desktop app (`.dmg`) for now; v1.4.1 has the last one. The `confy` terminal program for macOS stays
 - build(ci): the VS Code extension is published to the VS Marketplace without a stored token, which stops working on 2027-01-27; Open VSX keeps its token until its namespace is verified (B99)
