@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-28
 
+- docs: close `B100` and `B101` as `D136` and `D137`; what only a real release can prove is under Pending verification
 - build(ci): releases no longer include the macOS desktop app (`.dmg`) for now; v1.4.1 has the last one. The `confy` terminal program for macOS stays
 - build(ci): the VS Code extension is published to the VS Marketplace without a stored token, which stops working on 2027-01-27; Open VSX keeps its token until its namespace is verified (B99)
 - fix(ci): the Linux `aarch64` `gnu` file starts on Ubuntu 22.04 and Debian 12: it needed glibc 2.39. Both `gnu` files now need at most 2.35, which the build checks. The release page recommends the `musl` file, which runs on any Linux. In the release workflow only the publish job may write, and all workflows use actions pinned to commits (B100)
