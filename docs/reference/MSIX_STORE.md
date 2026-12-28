@@ -73,12 +73,21 @@ Automatic, in two stages:
    `publish-gate-msstore` environment, then dispatches `publish-msstore.yml`
    with the tag + source run ID.
    `publish-msstore.yml` downloads the `x86_64-pc-windows-msvc` `.msix` from
-   that run, configures the Microsoft Store Developer CLI (`msstore
+   that run, stops unless the package version is the tag's `x.y.z.0`,
+   configures the Microsoft Store Developer CLI (`msstore
    reconfigure`) with the secrets above, and runs `msstore publish` — which
    creates a new submission, uploads the package (`x.y.z.0` derived from the
    git tag, same as the identity manifest), and commits it. The Store then
    validates and publishes it same as any Partner Center submission (review
    time varies).
+
+`gh workflow run publish-msstore.yml -f tag=vX.Y.Z -f run_id=<Release run> -f
+dry_run=true` checks the package, signs in and prints the app's `PriceId`; it
+submits nothing. It fails when the Store returns no price or `Base`, which
+`msstore` cannot send back
+([msstore-cli #175](https://github.com/microsoft/msstore-cli/pull/175)). It
+does not print the whole answer of `msstore submission get`: that holds an
+upload URL which works as a credential.
 
 Runs on `windows-latest`, not `ubuntu-latest`: the msstore CLI's Linux
 credential store needs `libsecret` + a D-Bus Secret Service daemon that

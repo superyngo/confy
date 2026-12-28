@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-28
 
+- build(ci): the Microsoft Store upload stops when the version in the package is not the tag's, and has a dry run that submits nothing; `msstore` goes from v0.3.9 to v0.4.5 (B101)
 - docs: check the open backlog rows again; open `B102` (the privacy link of the Microsoft Store listing is dead) and close the pending Store check of the MSIX package as `D135`
 
 ### 2026-12-26

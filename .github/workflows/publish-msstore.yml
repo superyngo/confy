@@ -15,9 +15,14 @@ on:
       run_id:
         description: "Run ID of the Release workflow that built the .msix"
         required: true
+      dry_run:
+        description: "Check the package, the sign-in and the price; submit nothing"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: write # sync-releases-md.sh pushes to main
+  actions: read # download-artifact reads another run
 
 jobs:
   publish:
@@ -28,21 +33,35 @@ jobs:
     # (DllNotFoundException: libsecret-1.so.0). Windows uses DPAPI, which
     # works headless — also matches the official Microsoft Learn example.
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-x86_64-pc-windows-msvc
           path: msix
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: microsoft/microsoft-store-apppublisher@v1.2
+      # A wrong run_id, a pre-release tag, or the 0.0.0.0 package of a release
+      # dry run stops here, before the sign-in.
+      - name: Verify the package version matches the tag
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw "tag $env:TAG is not vX.Y.Z" }
+          $expected = "$($Matches[1]).0"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'msix/confy-desktop-windows-x86_64.msix').Path)
+          try {
+            $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
+            $actual = ([xml]$reader.ReadToEnd()).Package.Identity.Version
+          } finally { $zip.Dispose() }
+          if ($actual -ne $expected) { throw "package version $actual does not match tag $env:TAG ($expected)" }
+          "package version $actual matches tag $env:TAG"
+
+      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
         with:
-          # Pin msstore-cli below v0.4.0: that release has a NativeAOT
-          # fail-fast crash in the Azure blob upload progress callback
-          # (ObjectDisposedException reading a disposed FileStream),
-          # confirmed by Microsoft, fix not yet released.
-          # https://github.com/microsoft/msstore-cli/issues/154
-          version: v0.3.9
+          version: v0.4.5
 
       - name: Configure Microsoft Store Developer CLI
         shell: bash
@@ -53,16 +72,32 @@ jobs:
             --clientId ${{ secrets.MSIX_SUBMISSION_CLIENT_ID }} \
             --clientSecret ${{ secrets.MSIX_SUBMISSION_CLIENT_SECRET }}
 
+      # msstore refuses to publish when the Store returns the price as "Base".
+      # Print the price only: the full answer holds an upload URL that works as
+      # a credential, and this log is public.
+      - name: Read the current price (dry run)
+        if: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          price="$(msstore submission get ${{ secrets.MSIX_SUBMISSION_APP_ID }} 2>/dev/null \
+            | sed -n '/^{/,$p' | jq -r '.Pricing.PriceId // .pricing.priceId // empty')"
+          echo "PriceId: ${price:-none}"
+          [ -n "$price" ] && [ "$price" != "Base" ]
+
       - name: Submit and publish to the Store
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: msstore publish msix/confy-desktop-windows-x86_64.msix -id ${{ secrets.MSIX_SUBMISSION_APP_ID }}
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.dry_run }}
         with:
           ref: main
 
       - name: Sync RELEASES.md — Microsoft Store version
+        if: ${{ !inputs.dry_run }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/sync-releases-md.sh "Windows Microsoft Store" "${{ inputs.tag }}"
+          TAG: ${{ inputs.tag }}
+        run: bash scripts/sync-releases-md.sh "Windows Microsoft Store" "$TAG"
