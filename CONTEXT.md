@@ -3,7 +3,7 @@
 Entry point for all of confy's documentation. Root-level files (`README.md`, `CHANGELOG.md`,
 `AGENTS.md`, `CLAUDE.md`, `LICENSE`) stay here; every other document lives under `docs/`.
 
-Guide: repo-guides 5.11.0
+Guide: repo-guides 5.13.0
 Profile: dev
 VCS: git
 
